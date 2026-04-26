@@ -30,9 +30,9 @@ Aplicación de chat por voz impulsada por inteligencia artificial, utilizando la
 
 4. Generar una *API Key*  
 
-5. Activar el entorno virtual de Python
-    source venv/bin/activate  # Linux/Mac
-    venv\Scripts\activate     # Windows
+5. Activar el entorno virtual de Python:
+    - source venv/bin/activate  # Linux/Mac
+    - venv\Scripts\activate     # Windows
 
 6. Instalar dependencias:
  ``` bash
