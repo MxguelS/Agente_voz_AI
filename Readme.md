@@ -39,8 +39,8 @@ Aplicación de chat por voz impulsada por inteligencia artificial, utilizando la
  pip install -r requerimientos.txt
 ```
 7. Crear un archivo .env y agregar:
- ELEVENLABS_API_KEY=tu_api_key
- AGENT_ID=tu_agent_id
+ - ELEVENLABS_API_KEY=tu_api_key
+ - AGENT_ID=tu_agent_id
 
 ## Documentación
 
