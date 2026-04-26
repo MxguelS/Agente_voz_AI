@@ -45,8 +45,9 @@ def create_html_file(parameters):
 
 
 
-
+# Inicializa el gestor de herramientas del asistente
 client_tools = ClientTools()
+# Registra las funciones como herramientas disponibles
 client_tools.register("searchweb",searchWeb )
 client_tools.register("save_to_txt",save_to_txt)
 client_tools.register("createHtmlFile",create_html_file)
