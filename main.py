@@ -20,20 +20,32 @@ from tools import (
 class _SafeDefaultAudioInterface(DefaultAudioInterface):
     CLEANUP_WARNING = "ADVERTENCIA: no se pudo completar la limpieza de audio."
 
-    def __init__(self) -> None:
+    def __init__(self, on_start_failure=None) -> None:
         super().__init__()
         self._stop_lock = threading.Lock()
-        self._start_finished = False
+        self._start_finished = threading.Event()
         self._stop_requested = False
         self._stop_started = False
+        self._on_start_failure = on_start_failure
+        self.start_error = None
 
     def start(self, input_callback) -> None:
+        start_error = None
         try:
             super().start(input_callback)
+        except BaseException as error:
+            self.start_error = error
+            start_error = error
         finally:
             with self._stop_lock:
-                self._start_finished = True
+                self._start_finished.set()
+                if start_error is not None:
+                    self._stop_requested = True
                 self._start_stop_worker()
+        if start_error is not None:
+            if self._on_start_failure is None:
+                raise start_error
+            self._on_start_failure()
 
     def stop(self) -> None:
         with self._stop_lock:
@@ -41,7 +53,7 @@ class _SafeDefaultAudioInterface(DefaultAudioInterface):
             self._start_stop_worker()
 
     def _start_stop_worker(self) -> None:
-        if not self._start_finished or not self._stop_requested or self._stop_started:
+        if not self._start_finished.is_set() or not self._stop_requested or self._stop_started:
             return
         self._stop_started = True
         worker = threading.Thread(target=self._cleanup)
@@ -195,11 +207,12 @@ def run_cli(client_factory=ElevenLabs, conversation_factory=Conversation) -> int
         limiter.note_activity()
         print(f"User: {text}")
 
+    audio_interface = _SafeDefaultAudioInterface(on_start_failure=end_session)
     conversation = conversation_factory(
         elevenlabs,
         agent_id,
         requires_auth=True,
-        audio_interface=_SafeDefaultAudioInterface(),
+        audio_interface=audio_interface,
         client_tools=client_tools,
         callback_agent_response=lambda response: print(f"Agent: {response}"),
         callback_agent_response_correction=lambda original, corrected: print(
@@ -211,9 +224,18 @@ def run_cli(client_factory=ElevenLabs, conversation_factory=Conversation) -> int
 
     signal.signal(signal.SIGINT, lambda *_: end_session())
     limiter.start()
+    exit_code = 0
     try:
-        conversation.start_session()
-        conversation.wait_for_session_end()
+        try:
+            conversation.start_session()
+        except Exception:
+            print("ERROR: no se pudo iniciar la sesion de audio.")
+            exit_code = 1
+        else:
+            conversation.wait_for_session_end()
+            if audio_interface.start_error is not None:
+                print("ERROR: no se pudo iniciar la sesion de audio.")
+                exit_code = 1
     finally:
         limiter.cancel()
         final_credit = _credit_status("final")
@@ -229,7 +251,7 @@ def run_cli(client_factory=ElevenLabs, conversation_factory=Conversation) -> int
             )
         if initial_credit is not None and final_credit is not None:
             print(f"Diferencia observada: {final_credit.used - initial_credit.used} creditos.")
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

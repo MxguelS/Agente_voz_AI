@@ -83,7 +83,7 @@ class MainLifecycleTests(unittest.TestCase):
         self.assertEqual(stop_thread_daemons, [False])
         self.assertNotEqual(stop_thread_ids[0], callback_thread_ids[0])
 
-    def test_failed_audio_start_rethrows_and_cleans_partial_resources_once(self):
+    def test_failed_audio_start_automatically_cleans_partial_resources_once(self):
         resources_ready = threading.Event()
         release_start = threading.Event()
         warning_seen = threading.Event()
@@ -148,7 +148,6 @@ class MainLifecycleTests(unittest.TestCase):
             starter.start()
             self.assertTrue(resources_ready.wait(1))
 
-            audio.stop()
             self.assertFalse(warning_seen.is_set())
             release_start.set()
 
@@ -169,6 +168,61 @@ class MainLifecycleTests(unittest.TestCase):
                 "ADVERTENCIA: no se pudo completar la limpieza de audio.",
             ],
         )
+        thread_error.assert_not_called()
+
+    def test_run_cli_reports_audio_start_failure_without_sensitive_details(self):
+        secret_detail = "private audio startup detail"
+        start_error = RuntimeError(secret_detail)
+        messages = []
+        created = {}
+
+        class FailingConversation:
+            def __init__(self, *args, **kwargs):
+                self.audio = kwargs["audio_interface"]
+                self.end_calls = 0
+                created["conversation"] = self
+
+            def start_session(self):
+                self.thread = threading.Thread(target=self.audio.start, args=(Mock(),))
+                self.thread.start()
+
+            def wait_for_session_end(self):
+                self.thread.join(1)
+                if self.thread.is_alive():
+                    raise AssertionError("audio startup thread did not finish")
+
+            def end_session(self):
+                self.end_calls += 1
+                self.audio.stop()
+
+        with (
+            patch.dict("os.environ", {"AGENT_ID": "agent", "ELEVENLABS_API_KEY": "secret"}),
+            patch("main.load_dotenv", return_value=False),
+            patch("main.threading.Timer", DeterministicTimer),
+            patch.object(main.DefaultAudioInterface, "__init__", return_value=None),
+            patch.object(main.DefaultAudioInterface, "start", side_effect=start_error),
+            patch("main.signal.signal"),
+            patch("main.configure_elevenlabs_client"),
+            patch("threading.excepthook") as thread_error,
+            patch(
+                "main.get_credit_status",
+                side_effect=(CreditStatus(100, 1000), CreditStatus(100, 1000)),
+            ),
+            patch("builtins.print", side_effect=lambda message: messages.append(str(message))),
+        ):
+            try:
+                result = main.run_cli(
+                    client_factory=lambda api_key: object(),
+                    conversation_factory=FailingConversation,
+                )
+            except RuntimeError:
+                self.fail("run_cli propagated the audio startup failure")
+
+        self.assertEqual(result, 1)
+        self.assertIs(created["conversation"].audio.start_error, start_error)
+        self.assertEqual(created["conversation"].end_calls, 1)
+        self.assertTrue(any("no se pudo iniciar" in message.lower() for message in messages))
+        self.assertFalse(any(secret_detail in message for message in messages))
         thread_error.assert_not_called()
 
     def test_concurrent_end_session_requests_finalize_once(self):
@@ -283,7 +337,10 @@ class MainLifecycleTests(unittest.TestCase):
             patch.dict("os.environ", {"AGENT_ID": "agent", "ELEVENLABS_API_KEY": "secret"}),
             patch("main.load_dotenv", return_value=False),
             patch("main.threading.Timer", DeterministicTimer),
-            patch("main._SafeDefaultAudioInterface"),
+            patch(
+                "main._SafeDefaultAudioInterface",
+                **{"return_value.start_error": None},
+            ),
             patch("main.signal.signal"),
             patch("main.configure_elevenlabs_client"),
             patch("main.set_latest_user_transcript", transcripts),
@@ -345,7 +402,10 @@ class MainLifecycleTests(unittest.TestCase):
             patch.dict("os.environ", {"AGENT_ID": "agent", "ELEVENLABS_API_KEY": "secret"}),
             patch("main.load_dotenv", return_value=False),
             patch("main.SessionLimiter", FakeLimiter),
-            patch("main._SafeDefaultAudioInterface"),
+            patch(
+                "main._SafeDefaultAudioInterface",
+                **{"return_value.start_error": None},
+            ),
             patch("main.signal.signal", side_effect=register_signal),
             patch("main.configure_elevenlabs_client"),
             patch(
@@ -375,6 +435,7 @@ class MainLifecycleTests(unittest.TestCase):
     )
     def test_credit_summary_is_printed_after_session_end(self, credits, signal_handler, audio):
         events = []
+        audio.return_value.start_error = None
 
         class FakeConversation:
             def start_session(self):

@@ -13,9 +13,10 @@ Aplicación de chat por voz impulsada por inteligencia artificial, utilizando la
 
 ## Requisitos
 
-- Python 3.x  
+- Python 3.14
 - Cuenta en ElevenLabs  
 - Variables de entorno `ELEVENLABS_API_KEY` y `AGENT_ID`
+- Comandos nativos: `gtk-launch`, `gio`, `wpctl`, `playerctl`, `pgrep`, `pkill` y `flatpak` (para aplicaciones Flatpak)
 
 ## Instalación
 

@@ -1,3 +1,5 @@
+import os
+import signal
 import tempfile
 import threading
 import unittest
@@ -22,6 +24,154 @@ class ExistingToolsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tools.safe_output_path(filename, ".txt")
 
+    def test_output_rejects_symlinked_generated_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            external = root / "external"
+            external.mkdir()
+            generated_link = root / "generated"
+            generated_link.symlink_to(external, target_is_directory=True)
+
+            with patch.object(tools, "GENERATED_DIR", generated_link):
+                with self.assertRaises(ValueError):
+                    tools.save_to_txt({"filename": "nota", "data": "nuevo"})
+
+            self.assertFalse((external / "nota.txt").exists())
+
+    def test_output_rejects_symlinked_generated_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            external = root / "external"
+            external.mkdir()
+            linked_parent = root / "linked-parent"
+            linked_parent.symlink_to(external, target_is_directory=True)
+
+            with patch.object(tools, "GENERATED_DIR", linked_parent / "generated"):
+                with self.assertRaises(ValueError):
+                    tools.save_to_txt({"filename": "nota", "data": "nuevo"})
+
+            self.assertFalse((external / "generated" / "nota.txt").exists())
+
+    def test_output_does_not_follow_final_symlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            generated = root / "generated"
+            generated.mkdir()
+            external = root / "external.txt"
+            external.write_text("original", encoding="utf-8")
+            (generated / "nota.txt").symlink_to(external)
+
+            with patch.object(tools, "GENERATED_DIR", generated):
+                with self.assertRaises(ValueError):
+                    tools.save_to_txt({"filename": "nota", "data": "nuevo"})
+
+            self.assertEqual(external.read_text(encoding="utf-8"), "original")
+
+    def test_output_replaces_hardlink_without_modifying_external_peer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            generated = root / "generated"
+            generated.mkdir()
+            external = root / "external.txt"
+            external.write_text("original", encoding="utf-8")
+            os.link(external, generated / "nota.txt")
+
+            with patch.object(tools, "GENERATED_DIR", generated):
+                tools.save_to_txt({"filename": "nota", "data": "nuevo"})
+
+            self.assertEqual((generated / "nota.txt").read_text(), "nuevo\n")
+            self.assertEqual(external.read_text(), "original")
+
+    def test_output_keeps_opened_project_anchor_during_ancestor_swap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project"
+            generated = project / "generated"
+            generated.mkdir(parents=True)
+            moved_project = root / "anchored-project"
+            external = root / "external"
+            (external / "generated").mkdir(parents=True)
+            real_open = os.open
+            swapped = False
+
+            def swap_after_project_open(path, flags, mode=0o777, *, dir_fd=None):
+                nonlocal swapped
+                descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+                if not swapped and Path(path).name == project.name:
+                    project.rename(moved_project)
+                    project.symlink_to(external, target_is_directory=True)
+                    swapped = True
+                return descriptor
+
+            with (
+                patch.object(tools, "GENERATED_DIR", generated),
+                patch("tools.os.open", side_effect=swap_after_project_open),
+            ):
+                tools.save_to_txt({"filename": "nota", "data": "nuevo"})
+
+            self.assertTrue(swapped)
+            self.assertEqual((moved_project / "generated" / "nota.txt").read_text(), "nuevo\n")
+            self.assertFalse((external / "generated" / "nota.txt").exists())
+
+    def test_output_replaces_regular_file_with_private_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            generated = Path(directory)
+            destination = generated / "nota.txt"
+            destination.write_text("anterior", encoding="utf-8")
+            destination.chmod(0o644)
+
+            with patch.object(tools, "GENERATED_DIR", generated):
+                tools.save_to_txt({"filename": "nota", "data": "nuevo"})
+
+            self.assertEqual(destination.read_text(), "nuevo\n")
+            self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
+
+    def test_output_removes_temporary_entry_after_replace_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            generated = Path(directory)
+            with (
+                patch.object(tools, "GENERATED_DIR", generated),
+                patch("tools.os.replace", side_effect=OSError),
+            ):
+                with self.assertRaises(ValueError):
+                    tools.save_to_txt({"filename": "nota", "data": "nuevo"})
+
+            self.assertEqual(list(generated.iterdir()), [])
+
+    def test_output_removes_temporary_entry_after_write_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            generated = Path(directory)
+            with (
+                patch.object(tools, "GENERATED_DIR", generated),
+                patch("tools.os.write", side_effect=OSError),
+            ):
+                with self.assertRaises(ValueError):
+                    tools.save_to_txt({"filename": "nota", "data": "nuevo"})
+
+            self.assertEqual(list(generated.iterdir()), [])
+
+    def test_text_output_requires_non_empty_data(self):
+        for data in (None, "", "   ", 0):
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as directory:
+                with patch.object(tools, "GENERATED_DIR", Path(directory)):
+                    with self.assertRaises(ValueError):
+                        tools.save_to_txt({"filename": "nota", "data": data})
+                self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_html_output_requires_non_empty_title_and_data(self):
+        invalid_parameters = (
+            {"filename": "pagina", "title": "", "data": "contenido"},
+            {"filename": "pagina", "title": "Titulo", "data": None},
+            {"filename": "pagina", "title": 0, "data": "contenido"},
+            {"filename": "pagina", "title": "Titulo", "data": "   "},
+        )
+        for parameters in invalid_parameters:
+            with self.subTest(parameters=parameters), tempfile.TemporaryDirectory() as directory:
+                with patch.object(tools, "GENERATED_DIR", Path(directory)):
+                    with self.assertRaises(ValueError):
+                        tools.create_html_file(parameters)
+                self.assertEqual(list(Path(directory).iterdir()), [])
+
     @patch("tools.WEB_SEARCH.invoke", return_value="resultado")
     def test_search_executes_query(self, invoke):
         self.assertEqual(tools.search_web({"query": "Python 3.14"}), "resultado")
@@ -29,32 +179,311 @@ class ExistingToolsTests(unittest.TestCase):
 
 
 class DesktopFileToolsTests(unittest.TestCase):
+    def setUp(self):
+        tools.cancel_pending_action()
+
+    def _native_executable(self, directory: Path, name: str) -> Path:
+        executable = directory / name
+        executable.write_bytes(b"\x7fELF")
+        executable.chmod(0o700)
+        return executable
+
     def test_resolve_application_uses_executable_basename(self):
         with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "discord.desktop").write_text(
-                "[Desktop Entry]\nName=Discord\nExec=/usr/bin/discord --start-minimized\n",
+            root = Path(directory)
+            applications = root / "applications"
+            applications.mkdir()
+            executable = self._native_executable(root, "discord-native")
+            (applications / "discord.desktop").write_text(
+                f"[Desktop Entry]\nName=Discord\nExec={executable} %U\n",
                 encoding="utf-8",
             )
-            with patch.object(tools, "APPLICATION_DIRS", (Path(directory),)):
-                self.assertEqual(tools.resolve_application("Discord"), ("discord", "discord"))
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                try:
+                    resolved = tools.resolve_application("Discord")
+                except ValueError:
+                    resolved = None
+        self.assertEqual(
+            resolved,
+            ("discord", ("native", str(executable.resolve()))),
+        )
 
     @patch("tools.run_command")
-    @patch("tools.APPLICATION_DIRS")
-    def test_open_application_uses_desktop_id(self, app_dirs, run_command):
+    def test_open_application_uses_desktop_id(self, run_command):
         with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "firefox.desktop").write_text(
+            applications = Path(directory, "applications")
+            applications.mkdir()
+            (applications / "firefox.desktop").write_text(
                 "[Desktop Entry]\nName=Firefox\nExec=firefox %u\n", encoding="utf-8"
             )
-            app_dirs.__iter__.return_value = iter([Path(directory)])
-            message = tools.open_application({"name": "Firefox"})
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                try:
+                    message = tools.open_application({"name": "Firefox"})
+                except ValueError:
+                    self.fail("open_application did not use XDG_DATA_HOME")
         run_command.assert_called_once_with(("gtk-launch", "firefox"))
         self.assertIn("Firefox", message)
+
+    def test_resolve_application_uses_default_user_data_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            applications = home / ".local" / "share" / "applications"
+            applications.mkdir(parents=True)
+            executable = self._native_executable(home, "editor-native")
+            (applications / "editor.desktop").write_text(
+                f"[Desktop Entry]\nName=Editor\nExec={executable} %F\n",
+                encoding="utf-8",
+            )
+            with (
+                patch.object(tools, "HOME_DIR", home),
+                patch.dict(tools.os.environ, {}, clear=True),
+            ):
+                try:
+                    resolved = tools.resolve_application("Editor")
+                except ValueError:
+                    resolved = None
+        self.assertEqual(
+            resolved,
+            ("editor", ("native", str(executable.resolve()))),
+        )
+
+    def test_resolve_application_uses_xdg_data_dirs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            data_home = root / "home-data"
+            system_data = root / "system-data"
+            applications = system_data / "applications"
+            applications.mkdir(parents=True)
+            executable = self._native_executable(root, "viewer-native")
+            (applications / "viewer.desktop").write_text(
+                f"[Desktop Entry]\nName=Viewer\nExec={executable} %U\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": str(data_home), "XDG_DATA_DIRS": str(system_data)},
+                clear=True,
+            ):
+                try:
+                    resolved = tools.resolve_application("Viewer")
+                except ValueError:
+                    resolved = None
+        self.assertEqual(
+            resolved,
+            ("viewer", ("native", str(executable.resolve()))),
+        )
+
+    def test_resolve_application_uses_user_flatpak_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data_home = Path(directory)
+            applications = data_home / "flatpak" / "exports" / "share" / "applications"
+            applications.mkdir(parents=True)
+            (applications / "org.example.Reader.desktop").write_text(
+                "[Desktop Entry]\nName=Reader\nExec=flatpak run org.example.Reader %U\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": str(data_home), "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                try:
+                    resolved = tools.resolve_application("Reader")
+                except ValueError:
+                    resolved = None
+        self.assertEqual(
+            resolved,
+            ("org.example.Reader", ("flatpak", "kill", "org.example.Reader")),
+        )
+
+    @patch("tools.run_command")
+    def test_env_wrapper_opens_but_cannot_be_a_close_target(self, run_command):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            applications = root / "applications"
+            applications.mkdir()
+            executable = self._native_executable(root, "discord-native")
+            (applications / "discord.desktop").write_text(
+                "[Desktop Entry]\nName=Discord\n"
+                f"Exec=env --ignore-environment -u OLD LANG=C {executable} %U\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                self.assertEqual(tools.open_application({"name": "Discord"}), "Abierto: Discord")
+                with self.assertRaises(ValueError):
+                    tools.close_application({"name": "Discord"}, now=100)
+
+        run_command.assert_called_once_with(("gtk-launch", "discord"))
+
+    def test_resolve_application_parses_flatpak_app_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            applications = Path(directory, "applications")
+            applications.mkdir()
+            (applications / "org.mozilla.firefox.desktop").write_text(
+                "[Desktop Entry]\nName=Firefox\n"
+                "Exec=/usr/bin/flatpak run --branch=stable org.mozilla.firefox %U\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                try:
+                    resolved = tools.resolve_application("Firefox")
+                except ValueError:
+                    resolved = None
+        self.assertEqual(
+            resolved,
+            ("org.mozilla.firefox", ("flatpak", "kill", "org.mozilla.firefox")),
+        )
+
+    def test_resolve_application_rejects_ambiguous_wrappers(self):
+        for executable in (
+            'sh -c "firefox %U"',
+            "bash -c firefox",
+            "gamemoderun firefox",
+            "nice firefox",
+            "systemd-run firefox",
+            "env LANG=C",
+            "flatpak run",
+            "python3 launcher.py",
+        ):
+            with self.subTest(executable=executable), tempfile.TemporaryDirectory() as directory:
+                applications = Path(directory, "applications")
+                applications.mkdir()
+                (applications / "ambiguous.desktop").write_text(
+                    f"[Desktop Entry]\nName=Ambiguous\nExec={executable}\n",
+                    encoding="utf-8",
+                )
+                with patch.dict(
+                    tools.os.environ,
+                    {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                    clear=True,
+                ):
+                    with self.assertRaises(ValueError):
+                        tools.resolve_application("Ambiguous")
+
+    @patch("tools.run_command")
+    def test_ambiguous_exec_opens_but_cannot_be_a_close_target(self, run_command):
+        with tempfile.TemporaryDirectory() as directory:
+            applications = Path(directory, "applications")
+            applications.mkdir()
+            (applications / "game.desktop").write_text(
+                "[Desktop Entry]\nName=Game\nExec=gamemoderun game %U\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                self.assertEqual(tools.open_application({"name": "Game"}), "Abierto: Game")
+                with self.assertRaises(ValueError):
+                    tools.close_application({"name": "Game"}, now=100)
+
+        run_command.assert_called_once_with(("gtk-launch", "game"))
+
+    @patch("tools.run_command")
+    def test_unknown_wrapper_opens_but_cannot_be_a_close_target(self, run_command):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            applications = root / "applications"
+            applications.mkdir()
+            wrapper = self._native_executable(root, "unknown-wrapper")
+            target = self._native_executable(root, "target-game")
+            (applications / "wrapped.desktop").write_text(
+                f"[Desktop Entry]\nName=Wrapped\nExec={wrapper} {target}\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                self.assertEqual(tools.open_application({"name": "Wrapped"}), "Abierto: Wrapped")
+                with self.assertRaises(ValueError):
+                    tools.close_application({"name": "Wrapped"}, now=100)
+
+        run_command.assert_called_once_with(("gtk-launch", "wrapped"))
+
+    @patch("tools.run_command")
+    def test_unknown_interpreter_opens_but_cannot_be_a_close_target(self, run_command):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            applications = root / "applications"
+            applications.mkdir()
+            interpreter = self._native_executable(root, "unknown-interpreter")
+            script = root / "launcher.script"
+            script.write_text("contenido", encoding="utf-8")
+            (applications / "interpreted.desktop").write_text(
+                f"[Desktop Entry]\nName=Interpreted\nExec={interpreter} {script}\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                self.assertEqual(
+                    tools.open_application({"name": "Interpreted"}), "Abierto: Interpreted"
+                )
+                with self.assertRaises(ValueError):
+                    tools.close_application({"name": "Interpreted"}, now=100)
+
+        run_command.assert_called_once_with(("gtk-launch", "interpreted"))
+
+    @patch("tools.run_command")
+    def test_flatpak_confirmation_uses_exact_kill_command(self, run_command):
+        with tempfile.TemporaryDirectory() as directory:
+            applications = Path(directory, "applications")
+            applications.mkdir()
+            (applications / "org.example.Reader.desktop").write_text(
+                "[Desktop Entry]\nName=Reader\nExec=flatpak run org.example.Reader %U\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                tools.close_application({"name": "Reader"}, now=100)
+                tools.set_latest_user_transcript("confirmo cerrar Reader")
+                tools.confirm_pending_action(now=120)
+
+        run_command.assert_called_once_with(("flatpak", "kill", "org.example.Reader"))
 
     @patch("tools.run_command")
     def test_open_path_rejects_env(self, run_command):
         with self.assertRaises(ValueError):
             tools.open_path({"path": ".env"})
         run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    def test_open_path_rejects_resolved_proc_environment(self, run_command):
+        with self.assertRaises(ValueError):
+            tools.open_path({"path": "/proc/self/environ"})
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    def test_open_path_keeps_safe_files_available(self, run_command):
+        with tempfile.TemporaryDirectory() as directory:
+            safe_file = Path(directory, "informe.txt")
+            safe_file.write_text("contenido", encoding="utf-8")
+            self.assertEqual(tools.open_path({"path": str(safe_file)}), "Abierto: informe.txt")
+        run_command.assert_called_once_with(("gio", "open", str(safe_file.resolve())))
 
     def test_find_files_limits_results(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -77,11 +506,39 @@ class DesktopFileToolsTests(unittest.TestCase):
         self.assertIn("informe-publico.txt", result)
         self.assertNotIn("secreto", result)
 
+    @patch("tools.os.walk", return_value=[("/safe", [], [".env", "informe.txt"])])
+    def test_find_files_never_returns_env_files(self, walk):
+        result = tools.find_files({"query": "."})
+        names = {Path(item).name.casefold() for item in result.splitlines()}
+        self.assertIn("informe.txt", names)
+        self.assertNotIn(".env", names)
+
     @patch("tools.subprocess.run", side_effect=FileNotFoundError)
     def test_run_command_sanitizes_missing_command_error(self, run):
         with self.assertRaisesRegex(tools.ToolError, "^La funcion no esta disponible en este equipo\\.$"):
             tools.run_command(("missing",))
         run.assert_called_once()
+
+    @patch("tools.subprocess.run")
+    def test_run_command_sanitizes_agent_environment(self, run):
+        with patch.dict(
+            tools.os.environ,
+            {
+                "PATH": "/safe/bin",
+                "DESKTOP_SESSION": "test-session",
+                "AGENT_ID": "private-agent",
+                "ELEVENLABS_API_KEY": "private-key",
+            },
+            clear=True,
+        ):
+            tools.run_command(("safe-command",))
+
+        child_environment = run.call_args.kwargs.get("env")
+        self.assertIsNotNone(child_environment)
+        self.assertEqual(child_environment["PATH"], "/safe/bin")
+        self.assertEqual(child_environment["DESKTOP_SESSION"], "test-session")
+        self.assertNotIn("AGENT_ID", child_environment)
+        self.assertNotIn("ELEVENLABS_API_KEY", child_environment)
 
     def test_observer_emits_only_label_and_fixed_states(self):
         observer = Mock()
@@ -117,6 +574,184 @@ class DesktopFileToolsTests(unittest.TestCase):
                 (("Buscar archivos", "error"),),
             ],
         )
+
+
+class NativeCloseTargetTests(unittest.TestCase):
+    def setUp(self):
+        tools.cancel_pending_action()
+
+    def _native_executable(self, directory: Path, name: str) -> Path:
+        executable = directory / name
+        executable.write_bytes(b"\x7fELF")
+        executable.chmod(0o700)
+        return executable
+
+    def _pending_native_close(self, executable: Path) -> None:
+        tools.PENDING_ACTION.update(
+            app="Juego", command=("native", str(executable)), expires_at=130
+        )
+
+    @patch("tools.run_command")
+    @patch("tools.os.kill")
+    @patch("tools.signal.pidfd_send_signal")
+    @patch("tools.os.pidfd_open", return_value=77)
+    def test_long_executable_name_closes_by_exact_proc_exe_identity(
+        self, pidfd_open, pidfd_send_signal, kill, run_command
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = self._native_executable(root, "very-long-native-game-executable")
+            proc = root / "proc"
+            process = proc / "4242"
+            process.mkdir(parents=True)
+            (process / "exe").symlink_to(executable)
+            self._pending_native_close(executable)
+
+            with (
+                patch.object(tools, "PROC_DIR", proc, create=True),
+                patch("tools.os.close") as close,
+            ):
+                result = tools.confirm_pending_action(now=120, confirmed_by_ui=True)
+
+        self.assertEqual(result, "Aplicacion cerrada: Juego.")
+        pidfd_open.assert_called_once_with(4242)
+        pidfd_send_signal.assert_called_once_with(77, signal.SIGTERM)
+        close.assert_called_once_with(77)
+        kill.assert_not_called()
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    @patch("tools.os.kill")
+    @patch("tools.signal.pidfd_send_signal")
+    @patch("tools.os.pidfd_open", return_value=77)
+    def test_native_close_ignores_process_owned_by_another_user(
+        self, pidfd_open, pidfd_send_signal, kill, run_command
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = self._native_executable(root, "native-game")
+            proc = root / "proc"
+            process = proc / "4242"
+            process.mkdir(parents=True)
+            (process / "exe").symlink_to(executable)
+            self._pending_native_close(executable)
+
+            with (
+                patch.object(tools, "PROC_DIR", proc, create=True),
+                patch("tools.os.getuid", return_value=os.getuid() + 1),
+                patch("tools.os.close") as close,
+            ):
+                result = tools.confirm_pending_action(now=120, confirmed_by_ui=True)
+
+        self.assertEqual(result, "Aplicacion no esta en ejecucion: Juego.")
+        pidfd_open.assert_called_once_with(4242)
+        pidfd_send_signal.assert_not_called()
+        close.assert_called_once_with(77)
+        kill.assert_not_called()
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    @patch("tools.os.kill")
+    @patch("tools.signal.pidfd_send_signal")
+    @patch("tools.os.pidfd_open", return_value=77)
+    def test_native_close_ignores_similarly_named_executable(
+        self, pidfd_open, pidfd_send_signal, kill, run_command
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = self._native_executable(root, "native-game")
+            similar = self._native_executable(root, "native-game-helper")
+            proc = root / "proc"
+            process = proc / "4242"
+            process.mkdir(parents=True)
+            (process / "exe").symlink_to(similar)
+            self._pending_native_close(executable)
+
+            with (
+                patch.object(tools, "PROC_DIR", proc, create=True),
+                patch("tools.os.close") as close,
+            ):
+                result = tools.confirm_pending_action(now=120, confirmed_by_ui=True)
+
+        self.assertEqual(result, "Aplicacion no esta en ejecucion: Juego.")
+        pidfd_open.assert_called_once_with(4242)
+        pidfd_send_signal.assert_not_called()
+        close.assert_called_once_with(77)
+        kill.assert_not_called()
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    @patch("tools.os.kill")
+    @patch("tools.signal.pidfd_send_signal")
+    @patch("tools.os.pidfd_open")
+    def test_native_close_skips_invalid_and_own_pids(
+        self, pidfd_open, pidfd_send_signal, kill, run_command
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = self._native_executable(root, "native-game")
+            proc = root / "proc"
+            for pid in ("0", "123"):
+                process = proc / pid
+                process.mkdir(parents=True)
+                (process / "exe").symlink_to(executable)
+            self._pending_native_close(executable)
+
+            with (
+                patch.object(tools, "PROC_DIR", proc, create=True),
+                patch("tools.os.getpid", return_value=123),
+                patch("tools.os.close") as close,
+            ):
+                result = tools.confirm_pending_action(now=120, confirmed_by_ui=True)
+
+        self.assertEqual(result, "Aplicacion no esta en ejecucion: Juego.")
+        pidfd_open.assert_not_called()
+        pidfd_send_signal.assert_not_called()
+        close.assert_not_called()
+        kill.assert_not_called()
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    @patch("tools.os.kill")
+    @patch("tools.signal.pidfd_send_signal", side_effect=OSError)
+    @patch("tools.os.pidfd_open", return_value=77)
+    def test_native_close_closes_pidfd_after_signal_failure(
+        self, pidfd_open, pidfd_send_signal, kill, run_command
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = self._native_executable(root, "native-game")
+            proc = root / "proc"
+            process = proc / "4242"
+            process.mkdir(parents=True)
+            (process / "exe").symlink_to(executable)
+            self._pending_native_close(executable)
+
+            with (
+                patch.object(tools, "PROC_DIR", proc, create=True),
+                patch("tools.os.close") as close,
+            ):
+                result = tools.confirm_pending_action(now=120, confirmed_by_ui=True)
+
+        self.assertEqual(result, "Aplicacion no esta en ejecucion: Juego.")
+        pidfd_open.assert_called_once_with(4242)
+        pidfd_send_signal.assert_called_once_with(77, signal.SIGTERM)
+        close.assert_called_once_with(77)
+        kill.assert_not_called()
+        run_command.assert_not_called()
+
+    def test_native_close_requires_an_existing_elf_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing = root / "missing-native"
+            script = root / "launcher"
+            script.write_text("#!/bin/sh\n", encoding="utf-8")
+            script.chmod(0o700)
+
+            with self.assertRaises(ValueError):
+                tools._close_command(str(missing))
+            with self.assertRaises(ValueError):
+                tools._close_command(str(script))
 
 
 class SystemToolsTests(unittest.TestCase):
@@ -183,7 +818,10 @@ class ConfirmationTests(unittest.TestCase):
         tools.cancel_pending_action()
         tools.set_latest_user_transcript("")
 
-    @patch("tools.resolve_application", return_value=("firefox", "firefox"))
+    @patch(
+        "tools.resolve_application",
+        return_value=("firefox", ("flatpak", "kill", "org.example.Firefox")),
+    )
     @patch("tools.run_command")
     def test_close_requires_exact_recent_confirmation(self, run_command, resolve):
         first = tools.close_application({"name": "Firefox"}, now=100)
@@ -192,39 +830,65 @@ class ConfirmationTests(unittest.TestCase):
 
         tools.set_latest_user_transcript("confirmo cerrar Firefox")
         tools.confirm_pending_action(now=120)
-        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "firefox"))
+        run_command.assert_called_once_with(("flatpak", "kill", "org.example.Firefox"))
 
-    @patch("tools.resolve_application", return_value=("firefox", "firefox"))
+    @patch(
+        "tools.resolve_application",
+        return_value=("firefox", ("flatpak", "kill", "org.example.Firefox")),
+    )
     @patch("tools.run_command")
-    def test_wrong_voice_phrase_does_not_close_or_clear_pending(self, run_command, resolve):
+    def test_wrong_voice_phrase_clears_pending(self, run_command, resolve):
         tools.close_application({"name": "Firefox"}, now=100)
         tools.set_latest_user_transcript("confirmo cerrar Chrome")
 
         with self.assertRaisesRegex(ValueError, "frase de confirmacion"):
             tools.confirm_pending_action(now=120)
 
-        self.assertTrue(tools.PENDING_ACTION)
+        self.assertFalse(tools.PENDING_ACTION)
         run_command.assert_not_called()
 
+    @patch(
+        "tools.resolve_application",
+        return_value=("firefox", ("flatpak", "kill", "org.example.Firefox")),
+    )
     @patch("tools.run_command")
-    def test_voice_confirmation_ignores_case_and_accents(self, run_command):
-        tools.PENDING_ACTION.update(app="Música", process="rhythmbox", expires_at=130)
+    def test_transcript_from_before_request_cannot_confirm(self, run_command, resolve):
+        tools.set_latest_user_transcript("confirmo cerrar Firefox")
+        tools.close_application({"name": "Firefox"}, now=100)
+
+        with self.assertRaisesRegex(ValueError, "posterior"):
+            tools.confirm_pending_action(now=120)
+
+        self.assertFalse(tools.PENDING_ACTION)
+        run_command.assert_not_called()
+
+    @patch(
+        "tools.resolve_application",
+        return_value=("musica", ("flatpak", "kill", "org.example.Music")),
+    )
+    @patch("tools.run_command")
+    def test_voice_confirmation_ignores_case_and_accents(self, run_command, resolve):
+        tools.close_application({"name": "Música"}, now=100)
         tools.set_latest_user_transcript("CONFIRMO CERRAR musica")
 
         tools.confirm_pending_action(now=120)
 
-        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "rhythmbox"))
+        run_command.assert_called_once_with(("flatpak", "kill", "org.example.Music"))
 
     @patch("tools.run_command")
     def test_local_ui_confirmation_does_not_require_voice_phrase(self, run_command):
-        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+        tools.PENDING_ACTION.update(
+            app="Firefox", command=("flatpak", "kill", "org.example.Firefox"), expires_at=130
+        )
         tools.set_latest_user_transcript("")
         tools.confirm_pending_action(now=120, confirmed_by_ui=True)
-        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "firefox"))
+        run_command.assert_called_once_with(("flatpak", "kill", "org.example.Firefox"))
 
     @patch("tools.run_command")
     def test_expired_confirmation_clears_pending_and_does_nothing(self, run_command):
-        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+        tools.PENDING_ACTION.update(
+            app="Firefox", command=("flatpak", "kill", "org.example.Firefox"), expires_at=130
+        )
         tools.set_latest_user_transcript("confirmo cerrar Firefox")
         with self.assertRaisesRegex(ValueError, "vencio"):
             tools.confirm_pending_action(now=131)
@@ -233,7 +897,9 @@ class ConfirmationTests(unittest.TestCase):
 
     @patch("tools.run_command")
     def test_cancelled_confirmation_does_nothing(self, run_command):
-        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+        tools.PENDING_ACTION.update(
+            app="Firefox", command=("flatpak", "kill", "org.example.Firefox"), expires_at=130
+        )
         self.assertEqual(tools.cancel_pending_action(), "Accion cancelada.")
 
         with self.assertRaisesRegex(ValueError, "vencio"):
@@ -243,17 +909,32 @@ class ConfirmationTests(unittest.TestCase):
 
     @patch("tools.run_command")
     def test_second_confirmation_cannot_close_twice(self, run_command):
-        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+        tools.PENDING_ACTION.update(
+            app="Firefox", command=("flatpak", "kill", "org.example.Firefox"), expires_at=130
+        )
 
         tools.confirm_pending_action(now=120, confirmed_by_ui=True)
         with self.assertRaisesRegex(ValueError, "vencio"):
             tools.confirm_pending_action(now=121, confirmed_by_ui=True)
 
-        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "firefox"))
+        run_command.assert_called_once_with(("flatpak", "kill", "org.example.Firefox"))
+
+    @patch("tools.run_command")
+    def test_confirmation_never_executes_a_non_kill_flatpak_command(self, run_command):
+        tools.PENDING_ACTION.update(
+            app="Firefox", command=("flatpak", "run", "org.example.Firefox"), expires_at=130
+        )
+
+        with self.assertRaises(ValueError):
+            tools.confirm_pending_action(now=120, confirmed_by_ui=True)
+
+        run_command.assert_not_called()
 
     @patch("tools.run_command")
     def test_concurrent_confirmations_consume_action_once(self, run_command):
-        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+        tools.PENDING_ACTION.update(
+            app="Firefox", command=("flatpak", "kill", "org.example.Firefox"), expires_at=130
+        )
         start = threading.Barrier(3)
         cancellation = threading.Barrier(2)
         original_cancel = tools.cancel_pending_action
@@ -282,7 +963,7 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(len(errors), 1)
         self.assertFalse(any(thread.is_alive() for thread in threads))
-        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "firefox"))
+        run_command.assert_called_once_with(("flatpak", "kill", "org.example.Firefox"))
 
 
 class CreditTests(unittest.TestCase):
