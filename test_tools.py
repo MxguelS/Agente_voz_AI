@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -27,6 +28,15 @@ class ExistingToolsTests(unittest.TestCase):
 
 
 class DesktopFileToolsTests(unittest.TestCase):
+    def test_resolve_application_uses_executable_basename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "discord.desktop").write_text(
+                "[Desktop Entry]\nName=Discord\nExec=/usr/bin/discord --start-minimized\n",
+                encoding="utf-8",
+            )
+            with patch.object(tools, "APPLICATION_DIRS", (Path(directory),)):
+                self.assertEqual(tools.resolve_application("Discord"), ("discord", "discord"))
+
     @patch("tools.run_command")
     @patch("tools.APPLICATION_DIRS")
     def test_open_application_uses_desktop_id(self, app_dirs, run_command):
@@ -165,3 +175,110 @@ class SystemToolsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tools.set_volume(parameters)
         run_command.assert_not_called()
+
+
+class ConfirmationTests(unittest.TestCase):
+    def setUp(self):
+        tools.cancel_pending_action()
+        tools.set_latest_user_transcript("")
+
+    @patch("tools.resolve_application", return_value=("firefox", "firefox"))
+    @patch("tools.run_command")
+    def test_close_requires_exact_recent_confirmation(self, run_command, resolve):
+        first = tools.close_application({"name": "Firefox"}, now=100)
+        self.assertIn("confirmo cerrar Firefox", first)
+        run_command.assert_not_called()
+
+        tools.set_latest_user_transcript("confirmo cerrar Firefox")
+        tools.confirm_pending_action(now=120)
+        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "firefox"))
+
+    @patch("tools.resolve_application", return_value=("firefox", "firefox"))
+    @patch("tools.run_command")
+    def test_wrong_voice_phrase_does_not_close_or_clear_pending(self, run_command, resolve):
+        tools.close_application({"name": "Firefox"}, now=100)
+        tools.set_latest_user_transcript("confirmo cerrar Chrome")
+
+        with self.assertRaisesRegex(ValueError, "frase de confirmacion"):
+            tools.confirm_pending_action(now=120)
+
+        self.assertTrue(tools.PENDING_ACTION)
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    def test_voice_confirmation_ignores_case_and_accents(self, run_command):
+        tools.PENDING_ACTION.update(app="Música", process="rhythmbox", expires_at=130)
+        tools.set_latest_user_transcript("CONFIRMO CERRAR musica")
+
+        tools.confirm_pending_action(now=120)
+
+        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "rhythmbox"))
+
+    @patch("tools.run_command")
+    def test_local_ui_confirmation_does_not_require_voice_phrase(self, run_command):
+        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+        tools.set_latest_user_transcript("")
+        tools.confirm_pending_action(now=120, confirmed_by_ui=True)
+        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "firefox"))
+
+    @patch("tools.run_command")
+    def test_expired_confirmation_clears_pending_and_does_nothing(self, run_command):
+        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+        tools.set_latest_user_transcript("confirmo cerrar Firefox")
+        with self.assertRaisesRegex(ValueError, "vencio"):
+            tools.confirm_pending_action(now=131)
+        self.assertFalse(tools.PENDING_ACTION)
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    def test_cancelled_confirmation_does_nothing(self, run_command):
+        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+        self.assertEqual(tools.cancel_pending_action(), "Accion cancelada.")
+
+        with self.assertRaisesRegex(ValueError, "vencio"):
+            tools.confirm_pending_action(now=120, confirmed_by_ui=True)
+
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    def test_second_confirmation_cannot_close_twice(self, run_command):
+        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+
+        tools.confirm_pending_action(now=120, confirmed_by_ui=True)
+        with self.assertRaisesRegex(ValueError, "vencio"):
+            tools.confirm_pending_action(now=121, confirmed_by_ui=True)
+
+        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "firefox"))
+
+    @patch("tools.run_command")
+    def test_concurrent_confirmations_consume_action_once(self, run_command):
+        tools.PENDING_ACTION.update(app="Firefox", process="firefox", expires_at=130)
+        start = threading.Barrier(3)
+        cancellation = threading.Barrier(2)
+        original_cancel = tools.cancel_pending_action
+        results = []
+        errors = []
+
+        def synchronized_cancel():
+            cancellation.wait(timeout=1)
+            return original_cancel()
+
+        def confirm():
+            start.wait(timeout=1)
+            try:
+                results.append(tools.confirm_pending_action(now=120, confirmed_by_ui=True))
+            except ValueError as error:
+                errors.append(error)
+
+        with patch.object(tools, "cancel_pending_action", side_effect=synchronized_cancel):
+            threads = [threading.Thread(target=confirm) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            start.wait(timeout=1)
+            for thread in threads:
+                thread.join(timeout=1)
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        run_command.assert_called_once_with(("pkill", "-TERM", "-x", "firefox"))

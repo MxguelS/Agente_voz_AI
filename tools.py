@@ -5,6 +5,8 @@ import shlex
 import shutil
 import subprocess
 import time
+import threading
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
@@ -23,6 +25,9 @@ APPLICATION_DIRS = (
     Path("/usr/share/applications"),
 )
 TOOL_OBSERVER: Callable[[str, str], None] | None = None
+PENDING_ACTION: dict[str, str | float] = {}
+LATEST_USER_TRANSCRIPT = ""
+PENDING_ACTION_LOCK = threading.Lock()
 MEDIA_ACTIONS = {
     "reproducir": "play",
     "pausar": "pause",
@@ -95,7 +100,7 @@ def resolve_application(name: str) -> tuple[str, str]:
                 _normalized_name(desktop_file.stem),
                 _normalized_name(entry.get("Name", "")),
             }:
-                return desktop_file.stem, executable
+                return desktop_file.stem, Path(executable).name
     raise ValueError("Aplicacion no encontrada.")
 
 
@@ -104,6 +109,57 @@ def open_application(parameters: dict) -> str:
     desktop_id, _ = resolve_application(name)
     run_command(("gtk-launch", desktop_id))
     return f"Abierto: {name}"
+
+
+def _normalize_text(value: str) -> str:
+    return "".join(
+        character
+        for character in unicodedata.normalize("NFD", value).casefold().strip()
+        if not unicodedata.combining(character)
+    )
+
+
+def set_latest_user_transcript(transcript: str) -> None:
+    global LATEST_USER_TRANSCRIPT
+    with PENDING_ACTION_LOCK:
+        LATEST_USER_TRANSCRIPT = str(transcript)
+
+
+def cancel_pending_action() -> str:
+    with PENDING_ACTION_LOCK:
+        PENDING_ACTION.clear()
+    return "Accion cancelada."
+
+
+def confirm_pending_action(now: float | None = None, confirmed_by_ui: bool = False) -> str:
+    current = time.monotonic() if now is None else now
+    with PENDING_ACTION_LOCK:
+        pending = dict(PENDING_ACTION)
+        if not pending or current > pending["expires_at"]:
+            PENDING_ACTION.clear()
+            raise ValueError("La confirmacion vencio.")
+        expected = _normalize_text(f"confirmo cerrar {pending['app']}")
+        if not confirmed_by_ui and _normalize_text(LATEST_USER_TRANSCRIPT) != expected:
+            raise ValueError("La frase de confirmacion no coincide.")
+        PENDING_ACTION.clear()
+    run_command(("pkill", "-TERM", "-x", str(pending["process"])))
+    return f"Aplicacion cerrada: {pending['app']}."
+
+
+def close_application(parameters: dict, now: float | None = None) -> str:
+    with PENDING_ACTION_LOCK:
+        pending = bool(PENDING_ACTION)
+    if pending:
+        return confirm_pending_action(now=now)
+
+    name = str(parameters.get("name", "")).strip()
+    _, process = resolve_application(name)
+    current = time.monotonic() if now is None else now
+    with PENDING_ACTION_LOCK:
+        if not PENDING_ACTION:
+            PENDING_ACTION.update(app=name, process=process, expires_at=current + 30)
+            return f'Confirma diciendo: "confirmo cerrar {name}".'
+    return confirm_pending_action(now=now)
 
 
 def open_path(parameters: dict) -> str:
@@ -308,6 +364,10 @@ client_tools.register("searchweb", observe_tool("Buscar en internet", searchWeb)
 client_tools.register("save_to_txt", observe_tool("Guardar archivo", save_to_txt))
 client_tools.register("createHtmlFile", observe_tool("Crear archivo HTML", create_html_file))
 client_tools.register("openApplication", observe_tool("Abrir aplicacion", open_application))
+client_tools.register(
+    "closeApplication",
+    observe_tool("Cerrar aplicacion", close_application, confirmation_pending=lambda: bool(PENDING_ACTION)),
+)
 client_tools.register("openPath", observe_tool("Abrir ruta", open_path))
 client_tools.register("findFiles", observe_tool("Buscar archivos", find_files))
 client_tools.register("setVolume", observe_tool("Ajustar volumen", set_volume))
