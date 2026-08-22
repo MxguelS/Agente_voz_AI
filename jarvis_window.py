@@ -1,12 +1,15 @@
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
+    QStyle,
+    QSystemTrayIcon,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -112,11 +115,16 @@ class JarvisWindow(QWidget):
     confirm_requested = pyqtSignal()
     cancel_requested = pyqtSignal()
     stop_requested = pyqtSignal()
+    exit_requested = pyqtSignal()
 
     def __init__(self, reduced_motion: bool = False) -> None:
         super().__init__()
         self.state = AgentState.IDLE
         self._expanded = False
+        self._allow_close = False
+        self._close_pending = False
+        self._drag_origin = None
+        self._position_requested = False
         self.setWindowTitle("Jarvis")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
@@ -162,6 +170,9 @@ class JarvisWindow(QWidget):
         self.expand_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.expand_button.clicked.connect(self._toggle_panel)
         compact.addWidget(self.expand_button)
+
+        self.main_shortcut = QShortcut(QKeySequence("Ctrl+Space"), self)
+        self.main_shortcut.activated.connect(self._activate_ring)
 
         self.panel = QWidget()
         self.panel.hide()
@@ -289,6 +300,22 @@ class JarvisWindow(QWidget):
             """
         )
         self.apply_state(AgentState.IDLE)
+        self.tray_icon = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_icon = QSystemTrayIcon(
+                self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon), self
+            )
+            tray_menu = QMenu()
+            show_action = QAction("Mostrar", self)
+            show_action.triggered.connect(self._restore_from_tray)
+            tray_menu.addAction(show_action)
+            exit_action = QAction("Salir", self)
+            exit_action.triggered.connect(self.close)
+            tray_menu.addAction(exit_action)
+            self.tray_icon.setContextMenu(tray_menu)
+            self.tray_icon.setToolTip("Jarvis")
+            self.tray_icon.activated.connect(lambda _reason: self._restore_from_tray())
+            self.tray_icon.show()
 
     def apply_state(self, state: AgentState) -> None:
         self.state = state
@@ -321,6 +348,16 @@ class JarvisWindow(QWidget):
 
     def clear_session(self) -> None:
         self.transcript.clear()
+        self.telemetry_label.setText("CPU —   RAM —   VOL —   CREDITOS —")
+
+    def allow_close(self) -> None:
+        self._allow_close = True
+
+    def session_finished(self) -> None:
+        self.clear_session()
+        if self._close_pending:
+            self.allow_close()
+            self.close()
 
     def _activate_ring(self) -> None:
         if self.state in {AgentState.IDLE, AgentState.OFFLINE}:
@@ -331,3 +368,48 @@ class JarvisWindow(QWidget):
     def _toggle_panel(self) -> None:
         self.set_expanded(not self._expanded)
         self.expand_requested.emit(self._expanded)
+
+    def _restore_from_tray(self) -> None:
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._position_requested:
+            return
+        self._position_requested = True
+        screen = self.screen()
+        if screen is not None:
+            geometry = screen.availableGeometry()
+            self.move(geometry.right() - self.width() - 24, geometry.top() + 24)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_origin = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_origin is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.move(event.globalPosition().toPoint() - self._drag_origin)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag_origin = None
+        super().mouseReleaseEvent(event)
+
+    def closeEvent(self, event) -> None:
+        if self._allow_close or self.state == AgentState.IDLE:
+            if self.tray_icon is not None:
+                self.tray_icon.hide()
+            event.accept()
+            self.exit_requested.emit()
+            return
+        event.ignore()
+        if not self._close_pending:
+            self._close_pending = True
+            self.stop_requested.emit()

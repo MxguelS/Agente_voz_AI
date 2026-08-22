@@ -5,6 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
 
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtTest import QSignalSpy
 
 from agent_session import AgentState
 import jarvis_window
@@ -54,11 +55,15 @@ class JarvisPanelTests(unittest.TestCase):
     def test_expanded_panel_keeps_session_only_history(self):
         self.window.set_expanded(True)
         self.window.append_message("Tu", "Abre Firefox")
+        self.window.update_telemetry(12, 41, 35)
 
         self.assertGreaterEqual(self.window.width(), 540)
         self.assertIn("Abre Firefox", self.window.transcript.toPlainText())
         self.window.clear_session()
         self.assertEqual(self.window.transcript.toPlainText(), "")
+        self.assertEqual(
+            self.window.telemetry_label.text(), "CPU —   RAM —   VOL —   CREDITOS —"
+        )
 
     def test_confirmation_controls_follow_state(self):
         self.window.apply_state(AgentState.CONFIRMATION)
@@ -79,6 +84,27 @@ class JarvisPanelTests(unittest.TestCase):
         self.assertIn("CPU 12%", self.window.telemetry_label.text())
         self.assertIn("RAM 41%", self.window.telemetry_label.text())
         self.assertIn("VOL 35%", self.window.telemetry_label.text())
+
+    def test_close_with_active_session_requests_stop_first(self):
+        stops = QSignalSpy(self.window.stop_requested)
+        self.window.show()
+        self.app.processEvents()
+        self.window.apply_state(AgentState.LISTENING)
+
+        self.window.close()
+
+        self.assertEqual(len(stops), 1)
+        self.assertFalse(self.window.isHidden())
+
+        self.window.allow_close()
+        self.window.close()
+
+    def test_ctrl_space_uses_the_state_aware_main_control(self):
+        starts = QSignalSpy(self.window.start_requested)
+
+        self.window.main_shortcut.activated.emit()
+
+        self.assertEqual(len(starts), 1)
 
 
 class MockCreditStatus:

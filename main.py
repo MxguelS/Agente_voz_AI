@@ -1,95 +1,29 @@
 
 import os
 import signal
+import sys
 import threading
 
 from dotenv import load_dotenv
 from elevenlabs.client import ElevenLabs
 from elevenlabs.conversational_ai.conversation import Conversation
 from elevenlabs.conversational_ai.default_audio_interface import DefaultAudioInterface
+from PyQt6.QtWidgets import QApplication
+
+from agent_session import AgentSession, ControllableAudioInterface
+from jarvis_window import JarvisWindow
 
 from tools import (
     can_start_session,
     client_tools,
     configure_elevenlabs_client,
     get_credit_status,
+    set_tool_observer,
     set_latest_user_transcript,
 )
 
 
-class _SafeDefaultAudioInterface(DefaultAudioInterface):
-    CLEANUP_WARNING = "ADVERTENCIA: no se pudo completar la limpieza de audio."
-
-    def __init__(self, on_start_failure=None) -> None:
-        super().__init__()
-        self._stop_lock = threading.Lock()
-        self._start_finished = threading.Event()
-        self._stop_requested = False
-        self._stop_started = False
-        self._on_start_failure = on_start_failure
-        self.start_error = None
-
-    def start(self, input_callback) -> None:
-        start_error = None
-        try:
-            super().start(input_callback)
-        except BaseException as error:
-            self.start_error = error
-            start_error = error
-        finally:
-            with self._stop_lock:
-                self._start_finished.set()
-                if start_error is not None:
-                    self._stop_requested = True
-                self._start_stop_worker()
-        if start_error is not None:
-            if self._on_start_failure is None:
-                raise start_error
-            self._on_start_failure()
-
-    def stop(self) -> None:
-        with self._stop_lock:
-            self._stop_requested = True
-            self._start_stop_worker()
-
-    def _start_stop_worker(self) -> None:
-        if not self._start_finished.is_set() or not self._stop_requested or self._stop_started:
-            return
-        self._stop_started = True
-        worker = threading.Thread(target=self._cleanup)
-        worker.daemon = False
-        worker.start()
-
-    def _cleanup(self) -> None:
-        failed = False
-
-        def attempt(resource_name: str, method_name: str) -> None:
-            nonlocal failed
-            resource = getattr(self, resource_name, None)
-            if resource is None:
-                return
-            try:
-                getattr(resource, method_name)()
-            except Exception:
-                failed = True
-
-        attempt("should_stop", "set")
-        output_thread = getattr(self, "output_thread", None)
-        try:
-            if (
-                output_thread is not None
-                and output_thread is not threading.current_thread()
-                and output_thread.ident is not None
-            ):
-                output_thread.join()
-        except Exception:
-            failed = True
-        attempt("in_stream", "stop_stream")
-        attempt("in_stream", "close")
-        attempt("out_stream", "close")
-        attempt("p", "terminate")
-        if failed:
-            print(self.CLEANUP_WARNING)
+_SafeDefaultAudioInterface = ControllableAudioInterface
 
 
 class SessionLimiter:
@@ -254,5 +188,45 @@ def run_cli(client_factory=ElevenLabs, conversation_factory=Conversation) -> int
     return exit_code
 
 
+def create_application() -> tuple[QApplication, JarvisWindow, AgentSession]:
+    agent_id, api_key = load_settings()
+    application = QApplication.instance() or QApplication(sys.argv)
+    application.setQuitOnLastWindowClosed(False)
+    client = ElevenLabs(api_key=api_key)
+    configure_elevenlabs_client(client)
+    session = AgentSession(client, agent_id)
+    window = JarvisWindow(reduced_motion=os.getenv("JARVIS_REDUCED_MOTION") == "1")
+
+    window.start_requested.connect(session.start)
+    window.mute_requested.connect(session.toggle_mute)
+    window.expand_requested.connect(session.set_panel_expanded)
+    window.confirm_requested.connect(session.confirm)
+    window.cancel_requested.connect(session.cancel)
+    window.stop_requested.connect(session.stop)
+    window.exit_requested.connect(application.quit)
+    session.state_changed.connect(window.apply_state)
+    session.user_message.connect(lambda text: window.append_message("Tu", text))
+    session.agent_message.connect(lambda text: window.append_message("Jarvis", text))
+    session.credits_changed.connect(window.update_credits)
+    session.telemetry_changed.connect(
+        lambda metrics: window.update_telemetry(metrics.cpu, metrics.memory, metrics.volume)
+    )
+    session.tool_changed.connect(lambda label: window.append_message("Sistema", label))
+    session.error_changed.connect(lambda message: window.append_message("Error", message))
+    session.finished.connect(window.session_finished)
+    set_tool_observer(session.handle_tool_event)
+
+    application.aboutToQuit.connect(lambda: set_tool_observer(None))
+    application.aboutToQuit.connect(session.shutdown_worker)
+    session.refresh_status()
+    return application, window, session
+
+
+def run_gui() -> int:
+    application, window, _session = create_application()
+    window.show()
+    return application.exec()
+
+
 if __name__ == "__main__":
-    raise SystemExit(run_cli())
+    raise SystemExit(run_gui())

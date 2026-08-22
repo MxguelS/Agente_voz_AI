@@ -1,4 +1,5 @@
 import os
+import threading
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -49,6 +50,32 @@ class AgentSessionTests(unittest.TestCase):
         worker.stop()
 
         worker.conversation.end_session.assert_called_once()
+
+    def test_tool_events_expose_only_safe_label_and_state(self):
+        session = agent_session.AgentSession(Mock(), "agent")
+        self.addCleanup(session.shutdown_worker)
+        labels = []
+        session.tool_changed.connect(labels.append)
+
+        session.handle_tool_event("Abrir aplicacion", "ejecutando")
+
+        self.assertEqual(session.state, agent_session.AgentState.EXECUTING)
+        self.assertEqual(labels, ["Abrir aplicacion"])
+
+    def test_tool_event_from_sdk_thread_is_queued_to_qt(self):
+        session = agent_session.AgentSession(Mock(), "agent")
+        self.addCleanup(session.shutdown_worker)
+        labels = QSignalSpy(session.tool_changed)
+
+        caller = threading.Thread(
+            target=session.handle_tool_event,
+            args=("Buscar archivos", "ejecutando"),
+        )
+        caller.start()
+        caller.join()
+
+        self.assertTrue(labels.wait(1000))
+        self.assertEqual(session.state, agent_session.AgentState.EXECUTING)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 from enum import Enum
+import threading
 
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal, pyqtSlot
 from elevenlabs.conversational_ai.conversation import Conversation
@@ -27,9 +28,79 @@ class AgentState(Enum):
 
 
 class ControllableAudioInterface(DefaultAudioInterface):
-    def __init__(self) -> None:
+    CLEANUP_WARNING = "ADVERTENCIA: no se pudo completar la limpieza de audio."
+
+    def __init__(self, on_start_failure=None) -> None:
         super().__init__()
         self._muted = False
+        self._stop_lock = threading.Lock()
+        self._start_finished = threading.Event()
+        self._stop_requested = False
+        self._stop_started = False
+        self._on_start_failure = on_start_failure
+        self.start_error = None
+
+    def start(self, input_callback) -> None:
+        start_error = None
+        try:
+            super().start(input_callback)
+        except BaseException as error:
+            self.start_error = error
+            start_error = error
+        finally:
+            with self._stop_lock:
+                self._start_finished.set()
+                if start_error is not None:
+                    self._stop_requested = True
+                self._start_stop_worker()
+        if start_error is not None:
+            if self._on_start_failure is None:
+                raise start_error
+            self._on_start_failure()
+
+    def stop(self) -> None:
+        with self._stop_lock:
+            self._stop_requested = True
+            self._start_stop_worker()
+
+    def _start_stop_worker(self) -> None:
+        if not self._start_finished.is_set() or not self._stop_requested or self._stop_started:
+            return
+        self._stop_started = True
+        worker = threading.Thread(target=self._cleanup)
+        worker.daemon = False
+        worker.start()
+
+    def _cleanup(self) -> None:
+        failed = False
+
+        def attempt(resource_name: str, method_name: str) -> None:
+            nonlocal failed
+            resource = getattr(self, resource_name, None)
+            if resource is None:
+                return
+            try:
+                getattr(resource, method_name)()
+            except Exception:
+                failed = True
+
+        attempt("should_stop", "set")
+        output_thread = getattr(self, "output_thread", None)
+        try:
+            if (
+                output_thread is not None
+                and output_thread is not threading.current_thread()
+                and output_thread.ident is not None
+            ):
+                output_thread.join()
+        except Exception:
+            failed = True
+        attempt("in_stream", "stop_stream")
+        attempt("in_stream", "close")
+        attempt("out_stream", "close")
+        attempt("p", "terminate")
+        if failed:
+            print(self.CLEANUP_WARNING)
 
     def set_muted(self, muted: bool) -> None:
         self._muted = muted
@@ -67,16 +138,16 @@ class _SessionWorker(QObject):
                 self.error_changed.emit("La reserva de creditos impide iniciar la sesion.")
                 self.state_changed.emit(AgentState.IDLE)
                 return
-            self.audio = ControllableAudioInterface()
+            self.audio = ControllableAudioInterface(on_start_failure=self._audio_failed)
             self.conversation = Conversation(
                 self.client,
                 self.agent_id,
                 requires_auth=True,
                 audio_interface=self.audio,
                 client_tools=client_tools,
-                callback_agent_response=self.agent_message.emit,
+                callback_agent_response=self._on_agent_response,
                 callback_agent_response_correction=lambda _original, corrected: (
-                    self.agent_message.emit(corrected)
+                    self._on_agent_response(corrected)
                 ),
                 callback_user_transcript=self._on_transcript,
             )
@@ -91,6 +162,16 @@ class _SessionWorker(QObject):
         set_latest_user_transcript(text)
         self.user_message.emit(text)
         self.state_changed.emit(AgentState.PROCESSING)
+
+    def _on_agent_response(self, text: str) -> None:
+        self.agent_message.emit(text)
+        self.state_changed.emit(AgentState.LISTENING)
+
+    def _audio_failed(self) -> None:
+        self.error_changed.emit("No se pudo iniciar el audio.")
+        self.state_changed.emit(AgentState.OFFLINE)
+        if self.conversation is not None:
+            self.conversation.end_session()
 
     @pyqtSlot()
     def stop(self) -> None:
@@ -135,6 +216,7 @@ class AgentSession(QObject):
     _start_worker = pyqtSignal()
     _stop_worker = pyqtSignal()
     _refresh_worker = pyqtSignal()
+    _tool_event_received = pyqtSignal(str, str)
 
     def __init__(self, client, agent_id: str) -> None:
         super().__init__()
@@ -147,6 +229,7 @@ class AgentSession(QObject):
         self._start_worker.connect(self._worker.start)
         self._stop_worker.connect(self._worker.stop)
         self._refresh_worker.connect(self._worker.refresh_status)
+        self._tool_event_received.connect(self._apply_tool_event)
         self._worker.state_changed.connect(self._set_state)
         self._worker.user_message.connect(self._on_user_message)
         self._worker.agent_message.connect(self.agent_message)
@@ -164,6 +247,11 @@ class AgentSession(QObject):
         self._idle_timer.setSingleShot(True)
         self._idle_timer.setInterval(30_000)
         self._idle_timer.timeout.connect(self.stop)
+        self._telemetry_timer = QTimer(self)
+        self._telemetry_timer.setInterval(5_000)
+        self._telemetry_timer.timeout.connect(self.refresh_status)
+
+        self.client = client
 
     @pyqtSlot()
     def start(self) -> None:
@@ -210,6 +298,31 @@ class AgentSession(QObject):
     def refresh_status(self) -> None:
         self._refresh_worker.emit()
 
+    @pyqtSlot(bool)
+    def set_panel_expanded(self, expanded: bool) -> None:
+        if expanded:
+            self.refresh_status()
+            self._telemetry_timer.start()
+        else:
+            self._telemetry_timer.stop()
+
+    @pyqtSlot(str, str)
+    def handle_tool_event(self, label: str, state: str) -> None:
+        self._tool_event_received.emit(label, state)
+
+    @pyqtSlot(str, str)
+    def _apply_tool_event(self, label: str, state: str) -> None:
+        self.tool_changed.emit(label)
+        if state == "ejecutando":
+            self._set_state(AgentState.EXECUTING)
+        elif state == "confirmacion":
+            self._set_state(AgentState.CONFIRMATION)
+        elif state == "error":
+            self.error_changed.emit("La herramienta no pudo completar la accion.")
+            self._set_state(AgentState.MUTED if self._muted else AgentState.LISTENING)
+        elif state == "completada":
+            self._set_state(AgentState.MUTED if self._muted else AgentState.LISTENING)
+
     @pyqtSlot(object)
     def _set_state(self, state: AgentState) -> None:
         self.state = state
@@ -229,5 +342,6 @@ class AgentSession(QObject):
         self.finished.emit()
 
     def shutdown_worker(self) -> None:
+        self._telemetry_timer.stop()
         self._thread.quit()
         self._thread.wait()

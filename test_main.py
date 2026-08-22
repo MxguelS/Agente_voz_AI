@@ -7,6 +7,24 @@ import main
 from tools import CreditStatus
 
 
+class GuiBootstrapTests(unittest.TestCase):
+    @patch("main.ElevenLabs")
+    @patch("main.load_settings", return_value=("agent", "secret"))
+    def test_create_application_passes_client_not_api_key_to_session(
+        self, _settings, client_type
+    ):
+        client = client_type.return_value
+
+        app, window, session = main.create_application()
+
+        self.assertIs(session.client, client)
+        self.assertFalse(hasattr(window, "api_key"))
+        window.allow_close()
+        window.close()
+        session.shutdown_worker()
+        app.processEvents()
+
+
 class DeterministicTimer:
     created = []
 
