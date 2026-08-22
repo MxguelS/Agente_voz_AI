@@ -1,53 +1,73 @@
 
+from html import escape
+from pathlib import Path
+
 from elevenlabs.conversational_ai.conversation import ClientTools
 from langchain_community.tools import DuckDuckGoSearchRun
 
-#Funcion para que el asistente busque info de internet
+
+GENERATED_DIR = Path(__file__).resolve().parent / "generated"
+BLOCKED_PARTS = {".env", ".git", ".ssh", ".gnupg"}
+
+
+class _LazyWebSearch:
+    def invoke(self, query: str):
+        return DuckDuckGoSearchRun().invoke(query)
+
+
+WEB_SEARCH = _LazyWebSearch()
+
+
+def safe_output_path(filename: str, extension: str) -> Path:
+    candidate = Path(str(filename or ""))
+    if not candidate.name or candidate.is_absolute() or ".." in candidate.parts:
+        raise ValueError("Nombre de archivo no permitido.")
+    if any(part.lower() in BLOCKED_PARTS for part in candidate.parts):
+        raise ValueError("Ruta protegida.")
+    name = candidate.name if candidate.suffix else candidate.name + extension
+    GENERATED_DIR.mkdir(exist_ok=True)
+    return GENERATED_DIR / name
+
+
+def search_web(parameters: dict) -> str:
+    query = str(parameters.get("query", "")).strip()
+    if not query:
+        raise ValueError("La consulta esta vacia.")
+    return str(WEB_SEARCH.invoke(query))
+
+
 def searchWeb(parameters):
-    query = parameters.get("query")
-    results = DuckDuckGoSearchRun(query=query)
-    return results
-
-#Funcion para que el Asisente pueda crear y guardar la informacion en un txt
-def save_to_txt(parameters):
-    filename = parameters.get("filename")
-    data = parameters.get("data")
-
-    formatted_data = f"{data}"
-
-    with open(filename,"a",encoding="utf-8") as file:
-        file.write(formatted_data + "\n")
-
-#Funcion para  que el Asistete pueda crear un archivo html (website)
-def create_html_file(parameters):
-    filename = parameters.get("filename")
-    data = parameters.get("data")
-    title = parameters.get("title")
-
-    formatted_html = f"""
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>{title}</title>
-    </head>
-    <body>
-    <h1>{title}</h1>
-    <p>{data}</p>
-        </div>
-    </body>
-    </html>
-    """
-
-    with open(filename,"w",encoding="utf-8") as file:
-        file.write(formatted_html)
+    return search_web(parameters)
 
 
+def save_to_txt(parameters: dict) -> str:
+    path = safe_output_path(parameters.get("filename"), ".txt")
+    path.write_text(f"{parameters.get('data')}\n", encoding="utf-8")
+    return f"Archivo guardado: {path.name}"
 
-# Inicializa el gestor de herramientas del asistente
+
+def create_html_file(parameters: dict) -> str:
+    path = safe_output_path(parameters.get("filename"), ".html")
+    title = escape(str(parameters.get("title", "")))
+    data = escape(str(parameters.get("data", "")))
+    formatted_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{title}</title>
+</head>
+<body>
+<h1>{title}</h1>
+<p>{data}</p>
+</body>
+</html>
+"""
+    path.write_text(formatted_html, encoding="utf-8")
+    return f"Archivo HTML guardado: {path.name}"
+
+
 client_tools = ClientTools()
-# Registra las funciones como herramientas disponibles
-client_tools.register("searchweb",searchWeb )
-client_tools.register("save_to_txt",save_to_txt)
-client_tools.register("createHtmlFile",create_html_file)
+client_tools.register("searchweb", searchWeb)
+client_tools.register("save_to_txt", save_to_txt)
+client_tools.register("createHtmlFile", create_html_file)
