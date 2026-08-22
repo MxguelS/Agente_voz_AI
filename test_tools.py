@@ -106,3 +106,62 @@ class DesktopFileToolsTests(unittest.TestCase):
                 (("Buscar archivos", "error"),),
             ],
         )
+
+
+class SystemToolsTests(unittest.TestCase):
+    @patch("tools.run_command")
+    def test_absolute_volume_is_bounded(self, run_command):
+        self.assertIn("35", tools.set_volume({"level": 35}))
+        run_command.assert_called_once_with(
+            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "35%")
+        )
+        with self.assertRaises(ValueError):
+            tools.set_volume({"level": 101})
+
+    @patch("tools.run_command")
+    def test_relative_volume_uses_signed_wpctl_value(self, run_command):
+        tools.set_volume({"change": -5})
+        run_command.assert_called_once_with(
+            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-")
+        )
+
+    @patch("tools.run_command")
+    def test_media_action_uses_allowlist(self, run_command):
+        tools.media_control({"action": "pausar"})
+        run_command.assert_called_once_with(("playerctl", "pause"))
+        with self.assertRaises(ValueError):
+            tools.media_control({"action": "$(shutdown)"})
+
+    @patch("tools.shutil.disk_usage", return_value=(100, 40, 60))
+    @patch("tools.read_memory_percent", return_value=25)
+    @patch("tools.read_cpu_percent", return_value=12)
+    @patch("tools.read_volume_percent", return_value=35)
+    def test_system_status_is_short(self, volume, cpu, memory, disk):
+        result = tools.system_status({})
+        self.assertIn("CPU 12%", result)
+        self.assertIn("RAM 25%", result)
+        self.assertIn("Disco 60% libre", result)
+
+    @patch("tools.run_command")
+    def test_volume_requires_one_bounded_mode(self, run_command):
+        for parameters in ({}, {"level": 5, "change": 1}, {"change": -101}):
+            with self.subTest(parameters=parameters):
+                with self.assertRaises(ValueError):
+                    tools.set_volume(parameters)
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    def test_volume_rejects_boolean_values(self, run_command):
+        for parameters in ({"level": True}, {"change": False}):
+            with self.subTest(parameters=parameters):
+                with self.assertRaises(ValueError):
+                    tools.set_volume(parameters)
+        run_command.assert_not_called()
+
+    @patch("tools.run_command")
+    def test_volume_rejects_float_values(self, run_command):
+        for parameters in ({"level": 35.9}, {"change": -5.5}):
+            with self.subTest(parameters=parameters):
+                with self.assertRaises(ValueError):
+                    tools.set_volume(parameters)
+        run_command.assert_not_called()

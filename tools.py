@@ -2,8 +2,11 @@
 import configparser
 import os
 import shlex
+import shutil
 import subprocess
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
@@ -20,6 +23,22 @@ APPLICATION_DIRS = (
     Path("/usr/share/applications"),
 )
 TOOL_OBSERVER: Callable[[str, str], None] | None = None
+MEDIA_ACTIONS = {
+    "reproducir": "play",
+    "pausar": "pause",
+    "alternar": "play-pause",
+    "siguiente": "next",
+    "anterior": "previous",
+}
+
+
+@dataclass(frozen=True)
+class SystemMetrics:
+    cpu: int
+    memory: int
+    disk_free: int
+    battery: int | None
+    volume: int
 
 
 class ToolError(RuntimeError):
@@ -193,6 +212,97 @@ def create_html_file(parameters: dict) -> str:
     return f"Archivo HTML guardado: {path.name}"
 
 
+def set_volume(parameters: dict) -> str:
+    has_level = "level" in parameters
+    has_change = "change" in parameters
+    if has_level == has_change:
+        raise ValueError("Indica exactamente un nivel o un cambio de volumen.")
+
+    key, lower, upper = ("level", 0, 100) if has_level else ("change", -100, 100)
+    value = parameters[key]
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("El volumen debe ser un numero entero permitido.")
+    if not lower <= value <= upper:
+        raise ValueError("El volumen esta fuera del rango permitido.")
+
+    command_value = f"{value}%" if has_level else f"{abs(value)}%{'+' if value >= 0 else '-'}"
+    run_command(("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", command_value))
+    return f"Volumen ajustado: {value}%"
+
+
+def media_control(parameters: dict) -> str:
+    action = str(parameters.get("action", "")).lower()
+    command = MEDIA_ACTIONS.get(action)
+    if command is None:
+        raise ValueError("Accion multimedia no permitida.")
+    run_command(("playerctl", command))
+    return f"Control multimedia: {action}."
+
+
+def read_cpu_percent() -> int:
+    def snapshot() -> tuple[int, int]:
+        fields = Path("/proc/stat").read_text(encoding="utf-8").splitlines()[0].split()[1:]
+        values = [int(field) for field in fields]
+        return sum(values), values[3] + values[4]
+
+    total_before, idle_before = snapshot()
+    time.sleep(0.1)
+    total_after, idle_after = snapshot()
+    total_change = total_after - total_before
+    if total_change <= 0:
+        return 0
+    return round(100 * (1 - (idle_after - idle_before) / total_change))
+
+
+def read_memory_percent() -> int:
+    values = {}
+    for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+        key, value, *_ = line.split()
+        values[key.rstrip(":")] = int(value)
+    total = values["MemTotal"]
+    return round(100 * (1 - values["MemAvailable"] / total)) if total else 0
+
+
+def read_volume_percent() -> int:
+    output = run_command(("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")).stdout.split()
+    try:
+        return round(float(output[1]) * 100)
+    except (IndexError, ValueError) as error:
+        raise ToolError("No se pudo leer el volumen actual.") from error
+
+
+def read_battery_percent() -> int | None:
+    for source in Path("/sys/class/power_supply").glob("*"):
+        try:
+            if (source / "type").read_text(encoding="utf-8").strip() != "Battery":
+                continue
+            return int((source / "capacity").read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def read_system_metrics() -> SystemMetrics:
+    disk = shutil.disk_usage(Path.home())
+    disk_free = round(disk[2] * 100 / disk[0]) if disk[0] else 0
+    return SystemMetrics(
+        cpu=read_cpu_percent(),
+        memory=read_memory_percent(),
+        disk_free=disk_free,
+        battery=read_battery_percent(),
+        volume=read_volume_percent(),
+    )
+
+
+def system_status(parameters: dict) -> str:
+    metrics = read_system_metrics()
+    status = (
+        f"CPU {metrics.cpu}% | RAM {metrics.memory}% | Disco {metrics.disk_free}% libre"
+        f" | Volumen {metrics.volume}%"
+    )
+    return f"{status} | Bateria {metrics.battery}%" if metrics.battery is not None else status
+
+
 client_tools = ClientTools()
 client_tools.register("searchweb", observe_tool("Buscar en internet", searchWeb))
 client_tools.register("save_to_txt", observe_tool("Guardar archivo", save_to_txt))
@@ -200,3 +310,6 @@ client_tools.register("createHtmlFile", observe_tool("Crear archivo HTML", creat
 client_tools.register("openApplication", observe_tool("Abrir aplicacion", open_application))
 client_tools.register("openPath", observe_tool("Abrir ruta", open_path))
 client_tools.register("findFiles", observe_tool("Buscar archivos", find_files))
+client_tools.register("setVolume", observe_tool("Ajustar volumen", set_volume))
+client_tools.register("mediaControl", observe_tool("Control multimedia", media_control))
+client_tools.register("systemStatus", observe_tool("Estado del sistema", system_status))
