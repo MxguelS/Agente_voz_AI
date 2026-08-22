@@ -5,6 +5,8 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
+    QPushButton,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -107,6 +109,9 @@ class JarvisWindow(QWidget):
     start_requested = pyqtSignal()
     mute_requested = pyqtSignal()
     expand_requested = pyqtSignal(bool)
+    confirm_requested = pyqtSignal()
+    cancel_requested = pyqtSignal()
+    stop_requested = pyqtSignal()
 
     def __init__(self, reduced_motion: bool = False) -> None:
         super().__init__()
@@ -161,6 +166,51 @@ class JarvisWindow(QWidget):
         self.panel = QWidget()
         self.panel.hide()
         shell_layout.addWidget(self.panel)
+        panel_layout = QVBoxLayout(self.panel)
+        panel_layout.setContentsMargins(2, 14, 2, 2)
+        panel_layout.setSpacing(10)
+
+        divider = QFrame()
+        divider.setObjectName("divider")
+        divider.setFrameShape(QFrame.Shape.HLine)
+        panel_layout.addWidget(divider)
+
+        self.transcript = QPlainTextEdit()
+        self.transcript.setObjectName("transcript")
+        self.transcript.setReadOnly(True)
+        self.transcript.setPlaceholderText("La conversacion actual aparecera aqui.")
+        self.transcript.setAccessibleName("Historial de la sesion actual")
+        self.transcript.setMinimumHeight(180)
+        panel_layout.addWidget(self.transcript)
+
+        self.telemetry_label = QLabel("CPU —   RAM —   VOL —   CREDITOS —")
+        self.telemetry_label.setObjectName("telemetry")
+        panel_layout.addWidget(self.telemetry_label)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        self.mute_button = QPushButton("Silenciar")
+        self.mute_button.clicked.connect(self.mute_requested)
+        controls.addWidget(self.mute_button)
+        self.confirm_button = QPushButton("Confirmar")
+        self.confirm_button.setObjectName("confirm")
+        self.confirm_button.clicked.connect(self.confirm_requested)
+        controls.addWidget(self.confirm_button)
+        self.cancel_button = QPushButton("Cancelar")
+        self.cancel_button.clicked.connect(self.cancel_requested)
+        controls.addWidget(self.cancel_button)
+        self.stop_button = QPushButton("Finalizar sesion")
+        self.stop_button.clicked.connect(self.stop_requested)
+        controls.addWidget(self.stop_button)
+        panel_layout.addLayout(controls)
+        self.confirm_button.hide()
+        self.cancel_button.hide()
+
+        self.setTabOrder(self.ring, self.expand_button)
+        self.setTabOrder(self.expand_button, self.mute_button)
+        self.setTabOrder(self.mute_button, self.confirm_button)
+        self.setTabOrder(self.confirm_button, self.cancel_button)
+        self.setTabOrder(self.cancel_button, self.stop_button)
 
         self.setStyleSheet(
             f"""
@@ -187,6 +237,28 @@ class JarvisWindow(QWidget):
                 font-family: 'JetBrains Mono';
                 font-size: 11px;
             }}
+            QFrame#divider {{
+                color: #2A3B46;
+                border: none;
+                border-top: 1px solid #2A3B46;
+            }}
+            QPlainTextEdit#transcript {{
+                color: {COLORS['text']};
+                background: {COLORS['void']};
+                border: 1px solid #2A3B46;
+                border-radius: 10px;
+                padding: 10px;
+                font-family: 'Noto Sans';
+                font-size: 12px;
+                selection-background-color: {COLORS['cyan']};
+                selection-color: {COLORS['void']};
+            }}
+            QLabel#telemetry {{
+                color: {COLORS['slate']};
+                font-family: 'JetBrains Mono';
+                font-size: 10px;
+                letter-spacing: 1px;
+            }}
             QToolButton {{
                 color: {COLORS['text']};
                 background: transparent;
@@ -198,6 +270,22 @@ class JarvisWindow(QWidget):
             }}
             QToolButton:hover {{ background: #20303A; }}
             QToolButton:focus {{ border: 2px solid {COLORS['cyan']}; }}
+            QPushButton {{
+                color: {COLORS['text']};
+                background: #20303A;
+                border: 1px solid #334A57;
+                border-radius: 8px;
+                padding: 8px 12px;
+                font-family: 'Noto Sans';
+            }}
+            QPushButton:hover {{ border-color: {COLORS['cyan']}; }}
+            QPushButton:focus {{ border: 2px solid {COLORS['cyan']}; }}
+            QPushButton#confirm {{
+                color: {COLORS['void']};
+                background: {COLORS['amber']};
+                border-color: {COLORS['amber']};
+                font-weight: 600;
+            }}
             """
         )
         self.apply_state(AgentState.IDLE)
@@ -206,6 +294,33 @@ class JarvisWindow(QWidget):
         self.state = state
         self.state_label.setText(STATE_TEXT[state])
         self.ring.set_state(state)
+        confirmation = state == AgentState.CONFIRMATION
+        self.confirm_button.setVisible(confirmation)
+        self.cancel_button.setVisible(confirmation)
+        self.mute_button.setText("Activar microfono" if state == AgentState.MUTED else "Silenciar")
+
+    def set_expanded(self, expanded: bool) -> None:
+        self._expanded = expanded
+        self.setFixedWidth(560 if expanded else 410)
+        self.panel.setVisible(expanded)
+        self.expand_button.setText("⌃" if expanded else "⌄")
+        self.expand_button.setAccessibleName(
+            "Contraer panel de Jarvis" if expanded else "Expandir panel de Jarvis"
+        )
+        self.adjustSize()
+
+    def append_message(self, role: str, text: str) -> None:
+        self.transcript.appendPlainText(f"{role.upper()}  {text}")
+
+    def update_credits(self, status) -> None:
+        remaining = f"{status.remaining:,}".replace(",", " ")
+        self.credit_label.setText(f"{remaining} CREDITOS")
+
+    def update_telemetry(self, cpu: int, memory: int, volume: int) -> None:
+        self.telemetry_label.setText(f"CPU {cpu}%   RAM {memory}%   VOL {volume}%")
+
+    def clear_session(self) -> None:
+        self.transcript.clear()
 
     def _activate_ring(self) -> None:
         if self.state in {AgentState.IDLE, AgentState.OFFLINE}:
@@ -214,7 +329,5 @@ class JarvisWindow(QWidget):
             self.mute_requested.emit()
 
     def _toggle_panel(self) -> None:
-        self._expanded = not self._expanded
-        self.panel.setVisible(self._expanded)
-        self.expand_button.setText("⌃" if self._expanded else "⌄")
+        self.set_expanded(not self._expanded)
         self.expand_requested.emit(self._expanded)

@@ -40,5 +40,52 @@ class JarvisHudTests(unittest.TestCase):
         self.assertFalse(window.ring.animation_timer.isActive())
 
 
+class JarvisPanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.window = jarvis_window.JarvisWindow()
+
+    def tearDown(self):
+        self.window.close()
+
+    def test_expanded_panel_keeps_session_only_history(self):
+        self.window.set_expanded(True)
+        self.window.append_message("Tu", "Abre Firefox")
+
+        self.assertGreaterEqual(self.window.width(), 540)
+        self.assertIn("Abre Firefox", self.window.transcript.toPlainText())
+        self.window.clear_session()
+        self.assertEqual(self.window.transcript.toPlainText(), "")
+
+    def test_confirmation_controls_follow_state(self):
+        self.window.apply_state(AgentState.CONFIRMATION)
+        self.assertFalse(self.window.confirm_button.isHidden())
+        self.assertFalse(self.window.cancel_button.isHidden())
+
+        self.window.apply_state(AgentState.LISTENING)
+        self.assertTrue(self.window.confirm_button.isHidden())
+        self.assertTrue(self.window.cancel_button.isHidden())
+
+    def test_credits_and_telemetry_use_structured_values(self):
+        credits = MockCreditStatus(remaining=8940, available_percent=89)
+
+        self.window.update_credits(credits)
+        self.window.update_telemetry(12, 41, 35)
+
+        self.assertEqual(self.window.credit_label.text(), "8 940 CREDITOS")
+        self.assertIn("CPU 12%", self.window.telemetry_label.text())
+        self.assertIn("RAM 41%", self.window.telemetry_label.text())
+        self.assertIn("VOL 35%", self.window.telemetry_label.text())
+
+
+class MockCreditStatus:
+    def __init__(self, remaining: int, available_percent: int) -> None:
+        self.remaining = remaining
+        self.available_percent = available_percent
+
+
 if __name__ == "__main__":
     unittest.main()
