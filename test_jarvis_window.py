@@ -4,7 +4,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import unittest
 
-from PyQt6.QtCore import QPoint
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtTest import QSignalSpy
 
@@ -23,8 +23,16 @@ class JarvisHudTests(unittest.TestCase):
     def tearDown(self):
         self.window.close()
 
-    def test_starts_compact_and_idle(self):
-        self.assertFalse(self.window.panel.isVisible())
+    def test_starts_as_native_resizable_command_center(self):
+        self.assertFalse(
+            self.window.windowFlags() & Qt.WindowType.FramelessWindowHint
+        )
+        self.assertFalse(
+            self.window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+        )
+        self.assertFalse(self.window.panel.isHidden())
+        self.assertGreaterEqual(self.window.minimumWidth(), 860)
+        self.assertGreaterEqual(self.window.minimumHeight(), 560)
         self.assertEqual(self.window.state_label.text(), "EN ESPERA")
 
     def test_state_text_never_depends_on_color(self):
@@ -54,11 +62,10 @@ class JarvisPanelTests(unittest.TestCase):
         self.window.close()
 
     def test_expanded_panel_keeps_session_only_history(self):
-        self.window.set_expanded(True)
         self.window.append_message("Tu", "Abre Firefox")
         self.window.update_telemetry(12, 41, 35)
 
-        self.assertGreaterEqual(self.window.width(), 540)
+        self.assertGreaterEqual(self.window.width(), 900)
         self.assertIn("Abre Firefox", self.window.transcript.toPlainText())
         self.window.clear_session()
         self.assertEqual(self.window.transcript.toPlainText(), "")
@@ -107,13 +114,16 @@ class JarvisPanelTests(unittest.TestCase):
 
         self.assertEqual(len(starts), 1)
 
-    def test_header_drag_moves_the_window(self):
-        self.window.move(100, 100)
+    def test_balanced_workspace_has_conversation_and_status_panels(self):
+        self.assertEqual(self.window.workspace.count(), 2)
+        self.assertFalse(self.window.conversation_card.isHidden())
+        self.assertFalse(self.window.status_column.isHidden())
 
-        self.window._start_drag(QPoint(120, 120))
-        self.window._move_drag(QPoint(170, 150))
+    def test_system_messages_use_the_activity_panel(self):
+        self.window.append_message("Sistema", "Cerrar aplicacion")
 
-        self.assertEqual(self.window.pos(), QPoint(150, 130))
+        self.assertIn("Cerrar aplicacion", self.window.activity_log.toPlainText())
+        self.assertNotIn("Cerrar aplicacion", self.window.transcript.toPlainText())
 
 
 class MockCreditStatus:

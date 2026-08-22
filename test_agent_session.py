@@ -129,6 +129,21 @@ class AgentSessionTests(unittest.TestCase):
         self.assertEqual(len(messages), 0)
         self.assertEqual(states[-1][0], agent_session.AgentState.PROCESSING)
 
+    @patch("agent_session.can_start_session", return_value=True)
+    @patch("agent_session.get_credit_status")
+    @patch("agent_session.Conversation")
+    def test_each_session_gets_fresh_client_tools(
+        self, conversation, _credits, _allowed
+    ):
+        worker = agent_session._SessionWorker(Mock(), "agent")
+
+        worker.start()
+        worker.start()
+
+        first = conversation.call_args_list[0].kwargs["client_tools"]
+        second = conversation.call_args_list[1].kwargs["client_tools"]
+        self.assertIsNot(first, second)
+
 
 if __name__ == "__main__":
     unittest.main()

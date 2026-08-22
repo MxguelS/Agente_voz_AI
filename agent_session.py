@@ -10,7 +10,7 @@ from elevenlabs.conversational_ai.default_audio_interface import DefaultAudioInt
 from tools import (
     can_start_session,
     cancel_pending_action,
-    client_tools,
+    create_client_tools,
     get_credit_status,
     read_system_metrics,
     set_latest_user_transcript,
@@ -174,7 +174,7 @@ class _SessionWorker(QObject):
                 self.agent_id,
                 requires_auth=True,
                 audio_interface=self.audio,
-                client_tools=client_tools,
+                client_tools=create_client_tools(),
                 callback_agent_response=self._on_agent_response,
                 callback_agent_response_correction=lambda _original, corrected: (
                     self._on_agent_response(corrected)

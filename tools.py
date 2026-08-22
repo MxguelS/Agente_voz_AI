@@ -813,18 +813,27 @@ def credit_status_tool(parameters: dict) -> str:
 creditStatus = observe_tool("Estado de creditos", credit_status_tool)
 
 
-client_tools = ClientTools()
-client_tools.register("searchweb", observe_tool("Buscar en internet", searchWeb))
-client_tools.register("save_to_txt", observe_tool("Guardar archivo", save_to_txt))
-client_tools.register("createHtmlFile", observe_tool("Crear archivo HTML", create_html_file))
-client_tools.register("openApplication", observe_tool("Abrir aplicacion", open_application))
-client_tools.register(
-    "closeApplication",
-    observe_tool("Cerrar aplicacion", close_application, confirmation_pending=lambda: bool(PENDING_ACTION)),
-)
-client_tools.register("openPath", observe_tool("Abrir ruta", open_path))
-client_tools.register("findFiles", observe_tool("Buscar archivos", find_files))
-client_tools.register("setVolume", observe_tool("Ajustar volumen", set_volume))
-client_tools.register("mediaControl", observe_tool("Control multimedia", media_control))
-client_tools.register("systemStatus", observe_tool("Estado del sistema", system_status))
-client_tools.register("creditStatus", creditStatus)
+def create_client_tools() -> ClientTools:
+    tools = ClientTools()
+    tools.register("searchweb", observe_tool("Buscar en internet", searchWeb))
+    tools.register("save_to_txt", observe_tool("Guardar archivo", save_to_txt))
+    tools.register("createHtmlFile", observe_tool("Crear archivo HTML", create_html_file))
+    tools.register("openApplication", observe_tool("Abrir aplicacion", open_application))
+    tools.register(
+        "closeApplication",
+        observe_tool(
+            "Cerrar aplicacion",
+            close_application,
+            confirmation_pending=lambda: bool(PENDING_ACTION),
+        ),
+    )
+    tools.register("openPath", observe_tool("Abrir ruta", open_path))
+    tools.register("findFiles", observe_tool("Buscar archivos", find_files))
+    tools.register("setVolume", observe_tool("Ajustar volumen", set_volume))
+    tools.register("mediaControl", observe_tool("Control multimedia", media_control))
+    tools.register("systemStatus", observe_tool("Estado del sistema", system_status))
+    tools.register("creditStatus", creditStatus)
+    return tools
+
+
+client_tools = create_client_tools()
