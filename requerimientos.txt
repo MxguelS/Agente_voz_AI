@@ -1,7 +1,5 @@
-elevenlabs
-pyaudio
-openAI
-dotenv
-pillow
-langchain_community
-
+elevenlabs==2.44.0
+PyAudio==0.2.14
+python-dotenv==1.2.2
+langchain-community==0.4.1
+ddgs

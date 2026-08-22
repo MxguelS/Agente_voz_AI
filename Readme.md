@@ -15,9 +15,7 @@ Aplicación de chat por voz impulsada por inteligencia artificial, utilizando la
 
 - Python 3.x  
 - Cuenta en ElevenLabs  
-- API Key de ElevenLabs  
-- Agent ID (creado en ElevenLabs)  
-- Archivo `.env` para variables de entorno  
+- Variables de entorno `ELEVENLABS_API_KEY` y `AGENT_ID`
 
 ## Instalación
 
@@ -38,9 +36,7 @@ Aplicación de chat por voz impulsada por inteligencia artificial, utilizando la
  ``` bash
  pip install -r requerimientos.txt
 ```
-7. Crear un archivo .env y agregar:
- - ELEVENLABS_API_KEY=tu_api_key
- - AGENT_ID=tu_agent_id
+7. Configurar `ELEVENLABS_API_KEY` y `AGENT_ID` en el entorno antes de ejecutar la aplicación.
 
 ## Documentación
 
@@ -49,3 +45,21 @@ Aplicación de chat por voz impulsada por inteligencia artificial, utilizando la
 
 - El archivo `tools.py` permite agregar tareas o funcionalidades adicionales al agente.  
   Estas herramientas deben configurarse también en la sección de herramientas del agente en ElevenLabs para que puedan ser utilizadas correctamente.
+
+## Herramientas del dashboard de ElevenLabs
+
+El registro local y las definiciones del dashboard deben coincidir exactamente en nombre y parámetros.
+
+| Tool | Required parameters | Optional parameters |
+|---|---|---|
+| `searchweb` | `query: string` | none |
+| `save_to_txt` | `filename: string`, `data: string` | none |
+| `createHtmlFile` | `filename: string`, `title: string`, `data: string` | none |
+| `openApplication` | `name: string` | none |
+| `openPath` | `path: string` | none |
+| `findFiles` | `query: string` | none |
+| `setVolume` | one of `level: integer`, `change: integer` | none |
+| `mediaControl` | `action: reproducir|pausar|alternar|siguiente|anterior` | none |
+| `systemStatus` | none | none |
+| `closeApplication` | `name: string` | none |
+| `creditStatus` | none | none |
