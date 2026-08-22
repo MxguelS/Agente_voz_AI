@@ -1,11 +1,12 @@
 import os
 import signal
+import subprocess
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import tools
 
@@ -212,6 +213,23 @@ class DesktopFileToolsTests(unittest.TestCase):
             ("discord", ("native", str(executable.resolve()))),
         )
 
+    def test_spotify_name_matches_launcher_desktop_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            applications = Path(directory, "applications")
+            applications.mkdir()
+            (applications / "spotify-launcher.desktop").write_text(
+                "[Desktop Entry]\nName=Spotify (Launcher)\nExec=spotify-launcher %U\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                tools.os.environ,
+                {"XDG_DATA_HOME": directory, "XDG_DATA_DIRS": ""},
+                clear=True,
+            ):
+                desktop_id, _ = tools._find_application("Spotify")
+
+        self.assertEqual(desktop_id, "spotify-launcher")
+
     @patch("tools.run_command")
     def test_open_application_uses_desktop_id(self, run_command):
         with tempfile.TemporaryDirectory() as directory:
@@ -229,7 +247,9 @@ class DesktopFileToolsTests(unittest.TestCase):
                     message = tools.open_application({"name": "Firefox"})
                 except ValueError:
                     self.fail("open_application did not use XDG_DATA_HOME")
-        run_command.assert_called_once_with(("gtk-launch", "firefox"))
+        run_command.assert_called_once_with(
+            ("gtk-launch", "firefox"), capture_output=False
+        )
         self.assertIn("Firefox", message)
 
     def test_resolve_application_uses_default_user_data_directory(self):
@@ -325,7 +345,9 @@ class DesktopFileToolsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tools.close_application({"name": "Discord"}, now=100)
 
-        run_command.assert_called_once_with(("gtk-launch", "discord"))
+        run_command.assert_called_once_with(
+            ("gtk-launch", "discord"), capture_output=False
+        )
 
     def test_resolve_application_parses_flatpak_app_id(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -394,7 +416,9 @@ class DesktopFileToolsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tools.close_application({"name": "Game"}, now=100)
 
-        run_command.assert_called_once_with(("gtk-launch", "game"))
+        run_command.assert_called_once_with(
+            ("gtk-launch", "game"), capture_output=False
+        )
 
     @patch("tools.run_command")
     def test_unknown_wrapper_opens_but_cannot_be_a_close_target(self, run_command):
@@ -417,7 +441,9 @@ class DesktopFileToolsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tools.close_application({"name": "Wrapped"}, now=100)
 
-        run_command.assert_called_once_with(("gtk-launch", "wrapped"))
+        run_command.assert_called_once_with(
+            ("gtk-launch", "wrapped"), capture_output=False
+        )
 
     @patch("tools.run_command")
     def test_unknown_interpreter_opens_but_cannot_be_a_close_target(self, run_command):
@@ -443,7 +469,9 @@ class DesktopFileToolsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tools.close_application({"name": "Interpreted"}, now=100)
 
-        run_command.assert_called_once_with(("gtk-launch", "interpreted"))
+        run_command.assert_called_once_with(
+            ("gtk-launch", "interpreted"), capture_output=False
+        )
 
     @patch("tools.run_command")
     def test_flatpak_confirmation_uses_exact_kill_command(self, run_command):
@@ -540,6 +568,14 @@ class DesktopFileToolsTests(unittest.TestCase):
         self.assertNotIn("AGENT_ID", child_environment)
         self.assertNotIn("ELEVENLABS_API_KEY", child_environment)
 
+    @patch("tools.subprocess.run")
+    def test_run_command_discards_graphical_launcher_output(self, run):
+        tools.run_command(("gtk-launch", "firefox"), capture_output=False)
+
+        self.assertNotIn("capture_output", run.call_args.kwargs)
+        self.assertIs(run.call_args.kwargs["stdout"], subprocess.DEVNULL)
+        self.assertIs(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
+
     def test_observer_emits_only_label_and_fixed_states(self):
         observer = Mock()
         tools.set_tool_observer(observer)
@@ -619,6 +655,83 @@ class NativeCloseTargetTests(unittest.TestCase):
         close.assert_called_once_with(77)
         kill.assert_not_called()
         run_command.assert_not_called()
+
+    @patch("tools.signal.pidfd_send_signal")
+    @patch("tools.os.pidfd_open", side_effect=[77, 78])
+    def test_native_close_signals_entire_exact_process_tree(
+        self, pidfd_open, pidfd_send_signal
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = self._native_executable(root, "native-game")
+            proc = root / "proc"
+            for pid, parent in ((4242, 1), (4243, 4242)):
+                process = proc / str(pid)
+                process.mkdir(parents=True)
+                (process / "exe").symlink_to(executable)
+                (process / "stat").write_text(
+                    f"{pid} (native-game) S {parent} 0 0 0\n", encoding="utf-8"
+                )
+
+            with (
+                patch.object(tools, "PROC_DIR", proc, create=True),
+                patch("tools.os.close"),
+            ):
+                closed = tools._close_owned_native_processes(str(executable))
+
+        self.assertTrue(closed)
+        self.assertEqual(pidfd_open.call_count, 2)
+        self.assertEqual(
+            pidfd_send_signal.call_args_list,
+            [
+                call(77, signal.SIGTERM),
+                call(78, signal.SIGTERM),
+            ],
+        )
+
+    @patch("tools._wait_for_pidfds", return_value=False, create=True)
+    @patch("tools.signal.pidfd_send_signal")
+    @patch("tools.os.pidfd_open", return_value=77)
+    def test_native_close_reports_failure_when_process_does_not_exit(
+        self, pidfd_open, pidfd_send_signal, wait_for_exit
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = self._native_executable(root, "native-game")
+            process = root / "proc" / "4242"
+            process.mkdir(parents=True)
+            (process / "exe").symlink_to(executable)
+
+            with (
+                patch.object(tools, "PROC_DIR", root / "proc", create=True),
+                patch("tools.os.close"),
+            ):
+                closed = tools._close_owned_native_processes(str(executable))
+
+        self.assertFalse(closed)
+        wait_for_exit.assert_called_once_with((77,))
+
+    @patch(
+        "tools._owned_native_pidfds",
+        side_effect=[((4242, 77),), ((4243, 78),), ()],
+        create=True,
+    )
+    @patch("tools._wait_for_pidfds", return_value=True)
+    @patch("tools.signal.pidfd_send_signal")
+    def test_native_close_catches_process_spawned_during_shutdown(
+        self, pidfd_send_signal, wait_for_exit, owned_pidfds
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = self._native_executable(Path(directory), "native-game")
+            with patch("tools.os.close"):
+                closed = tools._close_owned_native_processes(str(executable))
+
+        self.assertTrue(closed)
+        self.assertEqual(
+            pidfd_send_signal.call_args_list,
+            [call(77, signal.SIGTERM), call(78, signal.SIGTERM)],
+        )
+        self.assertEqual(wait_for_exit.call_count, 2)
 
     @patch("tools.run_command")
     @patch("tools.os.kill")
@@ -753,6 +866,36 @@ class NativeCloseTargetTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tools._close_command(str(script))
 
+    def test_native_close_resolves_bare_elf_from_trusted_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = self._native_executable(root, "native-player")
+
+            with patch.object(tools, "TRUSTED_EXECUTABLE_DIRS", (root,)):
+                command = tools._close_command("native-player %U")
+
+        self.assertEqual(command, ("native", str(executable.resolve())))
+
+    def test_spotify_launcher_targets_its_installed_player(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = self._native_executable(root, "spotify-launcher")
+            (root / ".local/share/spotify-launcher/install/usr/share/spotify").mkdir(
+                parents=True
+            )
+            player = self._native_executable(
+                root / ".local/share/spotify-launcher/install/usr/share/spotify",
+                "spotify",
+            )
+
+            with (
+                patch.object(tools, "TRUSTED_EXECUTABLE_DIRS", (root,)),
+                patch.object(tools, "HOME_DIR", root),
+            ):
+                command = tools._close_command("spotify-launcher %U")
+
+        self.assertEqual(command, ("native", str(player.resolve())))
+
 
 class SystemToolsTests(unittest.TestCase):
     @patch("tools.run_command")
@@ -874,6 +1017,24 @@ class ConfirmationTests(unittest.TestCase):
         tools.confirm_pending_action(now=120)
 
         run_command.assert_called_once_with(("flatpak", "kill", "org.example.Music"))
+
+    @patch(
+        "tools.resolve_application",
+        return_value=("spotify", ("flatpak", "kill", "com.spotify.Client")),
+    )
+    @patch("tools.run_command")
+    def test_pending_close_accepts_short_natural_confirmation(
+        self, run_command, resolve
+    ):
+        for transcript in ("Sí.", "Confirmo."):
+            with self.subTest(transcript=transcript):
+                tools.close_application({"name": "Spotify"}, now=100)
+                tools.set_latest_user_transcript(transcript)
+
+                result = tools.confirm_pending_action(now=120)
+
+                self.assertEqual(result, "Aplicacion cerrada: Spotify.")
+        self.assertEqual(run_command.call_count, 2)
 
     @patch("tools.run_command")
     def test_local_ui_confirmation_does_not_require_voice_phrase(self, run_command):

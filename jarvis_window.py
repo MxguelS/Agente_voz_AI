@@ -1,4 +1,4 @@
-from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractButton,
@@ -152,9 +152,9 @@ class JarvisWindow(QWidget):
 
         identity = QVBoxLayout()
         identity.setSpacing(2)
-        jarvis_label = QLabel("JARVIS // DESKTOP CORE")
-        jarvis_label.setObjectName("eyebrow")
-        identity.addWidget(jarvis_label)
+        self.jarvis_label = QLabel("JARVIS // DESKTOP CORE")
+        self.jarvis_label.setObjectName("eyebrow")
+        identity.addWidget(self.jarvis_label)
         self.state_label = QLabel()
         self.state_label.setObjectName("state")
         identity.addWidget(self.state_label)
@@ -226,11 +226,15 @@ class JarvisWindow(QWidget):
         self.setStyleSheet(
             f"""
             QFrame#shell {{
-                background: {COLORS['hull']};
-                border: 1px solid {COLORS['slate']};
-                border-radius: 18px;
+                background: transparent;
+                border: none;
             }}
-            QLabel {{ color: {COLORS['text']}; border: none; }}
+            QLabel {{
+                color: {COLORS['text']};
+                background: transparent;
+                border: none;
+            }}
+            TelemetryRing {{ background: transparent; border: none; }}
             QLabel#eyebrow {{
                 color: {COLORS['slate']};
                 font-family: 'JetBrains Mono';
@@ -300,6 +304,15 @@ class JarvisWindow(QWidget):
             """
         )
         self.apply_state(AgentState.IDLE)
+        for drag_surface in (
+            self.shell,
+            self.jarvis_label,
+            self.state_label,
+            self.credit_label,
+            self.telemetry_label,
+        ):
+            drag_surface.installEventFilter(self)
+            drag_surface.setCursor(Qt.CursorShape.SizeAllCursor)
         self.tray_icon = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray_icon = QSystemTrayIcon(
@@ -384,16 +397,43 @@ class JarvisWindow(QWidget):
             geometry = screen.availableGeometry()
             self.move(geometry.right() - self.width() - 24, geometry.top() + 24)
 
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        bounds = QRectF(self.rect()).adjusted(10, 10, -10, -10)
+        painter.setPen(QPen(QColor(COLORS["slate"]), 1))
+        painter.setBrush(QColor(COLORS["hull"]))
+        painter.drawRoundedRect(bounds, 18, 18)
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._start_drag(event.globalPosition().toPoint())
+            return True
+        if event.type() == QEvent.Type.MouseMove and event.buttons() & Qt.MouseButton.LeftButton:
+            self._move_drag(event.globalPosition().toPoint())
+            return True
+        if event.type() == QEvent.Type.MouseButtonRelease:
+            self._drag_origin = None
+            return True
+        return super().eventFilter(watched, event)
+
+    def _start_drag(self, global_position: QPoint) -> None:
+        self._drag_origin = global_position - self.frameGeometry().topLeft()
+
+    def _move_drag(self, global_position: QPoint) -> None:
+        if self._drag_origin is not None:
+            self.move(global_position - self._drag_origin)
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_origin = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._start_drag(event.globalPosition().toPoint())
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
         if self._drag_origin is not None and event.buttons() & Qt.MouseButton.LeftButton:
-            self.move(event.globalPosition().toPoint() - self._drag_origin)
+            self._move_drag(event.globalPosition().toPoint())
             event.accept()
             return
         super().mouseMoveEvent(event)

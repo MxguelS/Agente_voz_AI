@@ -16,7 +16,7 @@ Aplicación de chat por voz impulsada por inteligencia artificial, utilizando la
 - Python 3.14
 - Cuenta en ElevenLabs  
 - Variables de entorno `ELEVENLABS_API_KEY` y `AGENT_ID`
-- Comandos nativos: `gtk-launch`, `gio`, `wpctl`, `playerctl`, `pgrep`, `pkill` y `flatpak` (para aplicaciones Flatpak)
+- Comandos nativos: `gtk-launch`, `gio`, `wpctl`, `playerctl` y `flatpak` (para aplicaciones Flatpak)
 
 ## Instalación
 
@@ -38,6 +38,11 @@ Aplicación de chat por voz impulsada por inteligencia artificial, utilizando la
  pip install -r requerimientos.txt
 ```
 7. Configurar `ELEVENLABS_API_KEY` y `AGENT_ID` en el entorno antes de ejecutar la aplicación.
+
+8. Iniciar la interfaz:
+```bash
+./venv/bin/python main.py
+```
 
 ## Documentación
 

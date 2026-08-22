@@ -1,4 +1,6 @@
+from contextlib import contextmanager
 from enum import Enum
+import os
 import threading
 
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal, pyqtSlot
@@ -9,11 +11,37 @@ from tools import (
     can_start_session,
     cancel_pending_action,
     client_tools,
-    confirm_pending_action,
     get_credit_status,
     read_system_metrics,
     set_latest_user_transcript,
 )
+
+
+_NATIVE_AUDIO_INIT_LOCK = threading.Lock()
+
+
+@contextmanager
+def _quiet_native_audio_errors():
+    saved_stderr = None
+    null_stderr = None
+    with _NATIVE_AUDIO_INIT_LOCK:
+        try:
+            saved_stderr = os.dup(2)
+            null_stderr = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null_stderr, 2)
+        except OSError:
+            if saved_stderr is not None:
+                os.close(saved_stderr)
+            if null_stderr is not None:
+                os.close(null_stderr)
+            yield
+            return
+        try:
+            yield
+        finally:
+            os.dup2(saved_stderr, 2)
+            os.close(null_stderr)
+            os.close(saved_stderr)
 
 
 class AgentState(Enum):
@@ -43,7 +71,9 @@ class ControllableAudioInterface(DefaultAudioInterface):
     def start(self, input_callback) -> None:
         start_error = None
         try:
-            super().start(input_callback)
+            # ponytail: fd 2 is process-wide; keep this scope limited to PortAudio setup.
+            with _quiet_native_audio_errors():
+                super().start(input_callback)
         except BaseException as error:
             self.start_error = error
             start_error = error
@@ -340,6 +370,7 @@ class AgentSession(QObject):
     def _finish(self) -> None:
         self._stopping = False
         self.finished.emit()
+        QTimer.singleShot(2000, self.refresh_status)
 
     def shutdown_worker(self) -> None:
         self._telemetry_timer.stop()

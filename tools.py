@@ -2,6 +2,7 @@
 import configparser
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -24,6 +25,7 @@ GENERATED_DIR = Path(__file__).resolve().parent / "generated"
 PROC_DIR = Path("/proc")
 BLOCKED_PARTS = {".env", ".git", ".ssh", ".gnupg"}
 HOME_DIR = Path.home()
+TRUSTED_EXECUTABLE_DIRS = (Path("/usr/local/bin"), Path("/usr/bin"), Path("/bin"))
 TOOL_OBSERVER: Callable[[str, str], None] | None = None
 PENDING_ACTION: dict[str, object] = {}
 LATEST_USER_TRANSCRIPT = ""
@@ -112,19 +114,26 @@ class _LazyWebSearch:
 WEB_SEARCH = _LazyWebSearch()
 
 
-def run_command(arguments: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+def run_command(
+    arguments: tuple[str, ...], *, capture_output: bool = True
+) -> subprocess.CompletedProcess[str]:
     child_environment = os.environ.copy()
     child_environment.pop("AGENT_ID", None)
     child_environment.pop("ELEVENLABS_API_KEY", None)
     try:
+        output_options = (
+            {"capture_output": True}
+            if capture_output
+            else {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        )
         return subprocess.run(
             arguments,
             check=True,
-            capture_output=True,
             text=True,
             timeout=5,
             shell=False,
             env=child_environment,
+            **output_options,
         )
     except FileNotFoundError as error:
         raise ToolError("La funcion no esta disponible en este equipo.") from error
@@ -242,12 +251,30 @@ def _close_command(exec_line: str) -> tuple[str, ...]:
         raise ValueError("Aplicacion no identificable.")
     if Path(arguments[0]).name == "flatpak":
         return _flatpak_close_command(arguments)
-    if not Path(arguments[0]).is_absolute() or any(
+    executable = Path(arguments[0])
+    if any(
         argument not in {"%f", "%F", "%u", "%U", "%i", "%c", "%k"}
         for argument in arguments[1:]
     ):
         raise ValueError("Aplicacion no identificable.")
-    candidate = Path(arguments[0])
+    if executable.is_absolute():
+        candidate = executable
+    elif executable.name == arguments[0]:
+        candidate = next(
+            (
+                directory / executable
+                for directory in TRUSTED_EXECUTABLE_DIRS
+                if (directory / executable).exists()
+            ),
+            executable,
+        )
+    else:
+        raise ValueError("Aplicacion no identificable.")
+    if candidate.name == "spotify-launcher":
+        candidate = (
+            HOME_DIR
+            / ".local/share/spotify-launcher/install/usr/share/spotify/spotify"
+        )
     try:
         executable_path = candidate.resolve(strict=True)
         if not executable_path.is_file() or not os.access(executable_path, os.X_OK):
@@ -275,10 +302,12 @@ def _find_application(name: str) -> tuple[str, str]:
                 entry = parser["Desktop Entry"]
             except (configparser.Error, KeyError, OSError):
                 continue
-            if target in {
+            names = {
                 _normalized_name(desktop_file.stem),
                 _normalized_name(entry.get("Name", "")),
-            }:
+            }
+            aliases = {candidate.removesuffix("launcher") for candidate in names}
+            if target in names | aliases:
                 return desktop_file.stem, entry.get("Exec", "")
     raise ValueError("Aplicacion no encontrada.")
 
@@ -291,7 +320,7 @@ def resolve_application(name: str) -> tuple[str, tuple[str, ...]]:
 def open_application(parameters: dict) -> str:
     name = str(parameters.get("name", "")).strip()
     desktop_id, _ = _find_application(name)
-    run_command(("gtk-launch", desktop_id))
+    run_command(("gtk-launch", desktop_id), capture_output=False)
     return f"Abierto: {name}"
 
 
@@ -316,20 +345,41 @@ def cancel_pending_action() -> str:
     return "Accion cancelada."
 
 
-def _close_owned_native_processes(executable_path: str) -> bool:
+def _wait_for_pidfds(pidfds: tuple[int, ...], timeout_seconds: float = 8) -> bool:
+    poller = select.poll()
+    pending = set(pidfds)
     try:
-        executable = Path(executable_path).resolve(strict=True)
-        owner = os.getuid()
-        processes = tuple(PROC_DIR.iterdir())
+        for pidfd in pending:
+            poller.register(pidfd, select.POLLIN)
+        deadline = time.monotonic() + timeout_seconds
+        while pending:
+            remaining_ms = max(0, round((deadline - time.monotonic()) * 1000))
+            if not remaining_ms:
+                return False
+            events = poller.poll(remaining_ms)
+            if not events:
+                return False
+            pending.difference_update(pidfd for pidfd, _event in events)
     except OSError:
         return False
+    return True
 
-    closed = False
+
+def _owned_native_pidfds(
+    executable: Path, excluded_pids: set[int]
+) -> tuple[tuple[int, int], ...]:
+    try:
+        owner = os.getuid()
+        processes = tuple(sorted(PROC_DIR.iterdir(), key=lambda process: process.name))
+    except OSError:
+        return ()
+
+    candidates: list[tuple[int, int]] = []
     for process in processes:
         if not process.name.isdecimal():
             continue
         pid = int(process.name)
-        if pid <= 0 or pid == os.getpid():
+        if pid <= 0 or pid == os.getpid() or pid in excluded_pids:
             continue
         pidfd = None
         try:
@@ -337,8 +387,8 @@ def _close_owned_native_processes(executable_path: str) -> bool:
             if process.stat().st_uid != owner:
                 continue
             if (process / "exe").resolve(strict=True) == executable:
-                signal.pidfd_send_signal(pidfd, signal.SIGTERM)
-                closed = True
+                candidates.append((pid, pidfd))
+                pidfd = None
         except (OSError, ValueError):
             continue
         finally:
@@ -347,7 +397,41 @@ def _close_owned_native_processes(executable_path: str) -> bool:
                     os.close(pidfd)
                 except OSError:
                     pass
-    return closed
+    return tuple(candidates)
+
+
+def _close_owned_native_processes(executable_path: str) -> bool:
+    try:
+        executable = Path(executable_path).resolve(strict=True)
+    except OSError:
+        return False
+
+    closed = False
+    seen_pids: set[int] = set()
+    for _attempt in range(3):
+        processes = _owned_native_pidfds(executable, seen_pids)
+        if not processes:
+            return closed
+        seen_pids.update(pid for pid, _pidfd in processes)
+        candidates = tuple(pidfd for _pid, pidfd in processes)
+        signaled = 0
+        try:
+            for pidfd in candidates:
+                try:
+                    signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+                    signaled += 1
+                except OSError:
+                    pass
+            if signaled != len(candidates) or not _wait_for_pidfds(candidates):
+                return False
+            closed = True
+        finally:
+            for pidfd in candidates:
+                try:
+                    os.close(pidfd)
+                except OSError:
+                    pass
+    return False
 
 
 def _execute_close_target(target: object) -> bool:
@@ -369,10 +453,24 @@ def confirm_pending_action(now: float | None = None, confirmed_by_ui: bool = Fal
         if not pending or current > pending["expires_at"]:
             PENDING_ACTION.clear()
             raise ValueError("La confirmacion vencio.")
-        expected = _normalize_text(f"confirmo cerrar {pending['app']}")
+        expected = "".join(
+            character
+            for character in _normalize_text(f"confirmo cerrar {pending['app']}")
+            if character.isalnum()
+        )
         if not confirmed_by_ui:
             is_new = LATEST_USER_TRANSCRIPT_REVISION > pending["transcript_revision"]
-            matches = _normalize_text(LATEST_USER_TRANSCRIPT) == expected
+            confirmation = "".join(
+                character
+                for character in _normalize_text(LATEST_USER_TRANSCRIPT)
+                if character.isalnum()
+            )
+            matches = confirmation in {
+                expected,
+                "si",
+                "confirmo",
+                "siconfirmo",
+            }
             if not is_new or not matches:
                 PENDING_ACTION.clear()
                 if not is_new:
@@ -386,8 +484,10 @@ def confirm_pending_action(now: float | None = None, confirmed_by_ui: bool = Fal
 
 def close_application(parameters: dict, now: float | None = None) -> str:
     with PENDING_ACTION_LOCK:
-        pending = bool(PENDING_ACTION)
+        pending = dict(PENDING_ACTION)
     if pending:
+        if LATEST_USER_TRANSCRIPT_REVISION <= pending["transcript_revision"]:
+            return f'Confirma diciendo: "confirmo cerrar {pending["app"]}".'
         return confirm_pending_action(now=now)
 
     name = str(parameters.get("name", "")).strip()

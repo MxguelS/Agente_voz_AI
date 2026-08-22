@@ -4,6 +4,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import unittest
 
+from PyQt6.QtCore import QPoint
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtTest import QSignalSpy
 
@@ -105,6 +106,14 @@ class JarvisPanelTests(unittest.TestCase):
         self.window.main_shortcut.activated.emit()
 
         self.assertEqual(len(starts), 1)
+
+    def test_header_drag_moves_the_window(self):
+        self.window.move(100, 100)
+
+        self.window._start_drag(QPoint(120, 120))
+        self.window._move_drag(QPoint(170, 150))
+
+        self.assertEqual(self.window.pos(), QPoint(150, 130))
 
 
 class MockCreditStatus:
