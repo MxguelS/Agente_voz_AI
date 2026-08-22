@@ -5,8 +5,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
 from unittest.mock import Mock, patch
 
-from PyQt6.QtCore import QCoreApplication
 from PyQt6.QtTest import QSignalSpy
+from PyQt6.QtWidgets import QApplication
 
 import agent_session
 
@@ -14,7 +14,7 @@ import agent_session
 class AgentSessionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = QCoreApplication.instance() or QCoreApplication([])
+        cls.app = QApplication.instance() or QApplication([])
 
     @patch("agent_session.can_start_session", return_value=False)
     @patch("agent_session.get_credit_status")
