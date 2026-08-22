@@ -28,6 +28,9 @@ TOOL_OBSERVER: Callable[[str, str], None] | None = None
 PENDING_ACTION: dict[str, str | float] = {}
 LATEST_USER_TRANSCRIPT = ""
 PENDING_ACTION_LOCK = threading.Lock()
+CREDIT_STATUS_LOCK = threading.Lock()
+_ELEVENLABS_CLIENT: object | None = None
+_CREDIT_STATUS_CACHE: "CreditStatus | None" = None
 MEDIA_ACTIONS = {
     "reproducir": "play",
     "pausar": "pause",
@@ -46,8 +49,58 @@ class SystemMetrics:
     volume: int
 
 
+@dataclass(frozen=True)
+class CreditStatus:
+    used: int
+    limit: int
+
+    @property
+    def remaining(self) -> int:
+        return max(0, self.limit - self.used)
+
+    @property
+    def available_percent(self) -> int:
+        return round(self.remaining * 100 / self.limit) if self.limit else 0
+
+
 class ToolError(RuntimeError):
     pass
+
+
+class CreditStatusUnavailable(RuntimeError):
+    pass
+
+
+def configure_elevenlabs_client(client: object) -> None:
+    global _ELEVENLABS_CLIENT, _CREDIT_STATUS_CACHE
+    with CREDIT_STATUS_LOCK:
+        _ELEVENLABS_CLIENT = client
+        _CREDIT_STATUS_CACHE = None
+
+
+def get_credit_status(force: bool = False) -> CreditStatus:
+    global _CREDIT_STATUS_CACHE
+    with CREDIT_STATUS_LOCK:
+        if _CREDIT_STATUS_CACHE is not None and not force:
+            return _CREDIT_STATUS_CACHE
+        if _ELEVENLABS_CLIENT is None:
+            raise CreditStatusUnavailable("No se pudo consultar el estado de creditos.")
+        try:
+            subscription = _ELEVENLABS_CLIENT.user.subscription.get()
+            status = CreditStatus(
+                used=int(subscription.character_count),
+                limit=int(subscription.character_limit),
+            )
+        except Exception:
+            pass
+        else:
+            _CREDIT_STATUS_CACHE = status
+            return status
+        raise CreditStatusUnavailable("No se pudo consultar el estado de creditos.")
+
+
+def can_start_session(status: CreditStatus) -> bool:
+    return status.available_percent > 10
 
 
 class _LazyWebSearch:
@@ -359,6 +412,21 @@ def system_status(parameters: dict) -> str:
     return f"{status} | Bateria {metrics.battery}%" if metrics.battery is not None else status
 
 
+def credit_status_tool(parameters: dict) -> str:
+    status = get_credit_status()
+    message = (
+        f"Quedan {status.remaining} de {status.limit} creditos ({status.available_percent}%)."
+    )
+    if status.available_percent <= 10:
+        return f"ADVERTENCIA: credito critico. {message}"
+    if status.available_percent <= 25:
+        return f"ADVERTENCIA: credito bajo. {message}"
+    return message
+
+
+creditStatus = observe_tool("Estado de creditos", credit_status_tool)
+
+
 client_tools = ClientTools()
 client_tools.register("searchweb", observe_tool("Buscar en internet", searchWeb))
 client_tools.register("save_to_txt", observe_tool("Guardar archivo", save_to_txt))
@@ -373,3 +441,4 @@ client_tools.register("findFiles", observe_tool("Buscar archivos", find_files))
 client_tools.register("setVolume", observe_tool("Ajustar volumen", set_volume))
 client_tools.register("mediaControl", observe_tool("Control multimedia", media_control))
 client_tools.register("systemStatus", observe_tool("Estado del sistema", system_status))
+client_tools.register("creditStatus", creditStatus)

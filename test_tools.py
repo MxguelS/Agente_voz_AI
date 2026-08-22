@@ -2,6 +2,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import tools
@@ -282,3 +283,111 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertFalse(any(thread.is_alive() for thread in threads))
         run_command.assert_called_once_with(("pkill", "-TERM", "-x", "firefox"))
+
+
+class CreditTests(unittest.TestCase):
+    def test_credit_status_calculates_remaining(self):
+        status = tools.CreditStatus(used=1100, limit=10000)
+        self.assertEqual(status.remaining, 8900)
+        self.assertEqual(status.available_percent, 89)
+        self.assertTrue(tools.can_start_session(status))
+
+    def test_guard_blocks_final_ten_percent(self):
+        self.assertFalse(tools.can_start_session(tools.CreditStatus(9000, 10000)))
+
+    def test_zero_limit_has_no_available_percent(self):
+        status = tools.CreditStatus(used=0, limit=0)
+        self.assertEqual(status.remaining, 0)
+        self.assertEqual(status.available_percent, 0)
+
+    def test_over_limit_never_reports_negative_remaining(self):
+        status = tools.CreditStatus(used=12000, limit=10000)
+        self.assertEqual(status.remaining, 0)
+        self.assertEqual(status.available_percent, 0)
+
+    def test_subscription_is_cached_until_forced(self):
+        subscriptions = iter(
+            (
+                SimpleNamespace(character_count=100, character_limit=10000),
+                SimpleNamespace(character_count=200, character_limit=10000),
+            )
+        )
+        calls = []
+        client = SimpleNamespace(
+            user=SimpleNamespace(
+                subscription=SimpleNamespace(get=lambda: calls.append("get") or next(subscriptions))
+            )
+        )
+
+        tools.configure_elevenlabs_client(client)
+        self.assertEqual(tools.get_credit_status().remaining, 9900)
+        self.assertEqual(tools.get_credit_status().remaining, 9900)
+        self.assertEqual(tools.get_credit_status(force=True).remaining, 9800)
+        self.assertEqual(calls, ["get", "get"])
+
+    def test_unavailable_credit_status_hides_client_failure(self):
+        secret = "Authorization: Bearer should-never-appear"
+        client = SimpleNamespace(
+            user=SimpleNamespace(
+                subscription=SimpleNamespace(
+                    get=lambda: (_ for _ in ()).throw(RuntimeError(secret))
+                )
+            )
+        )
+        tools.configure_elevenlabs_client(client)
+
+        with self.assertRaises(tools.CreditStatusUnavailable) as raised:
+            tools.get_credit_status()
+        self.assertEqual(str(raised.exception), "No se pudo consultar el estado de creditos.")
+        self.assertIsNone(raised.exception.__context__)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertNotIn(secret, str(raised.exception))
+        self.assertNotIn(secret, repr(raised.exception))
+
+    def test_unconfigured_client_is_unavailable(self):
+        tools.configure_elevenlabs_client(None)
+        with self.assertRaisesRegex(
+            tools.CreditStatusUnavailable, "^No se pudo consultar el estado de creditos\\.$"
+        ):
+            tools.get_credit_status()
+
+    def test_credit_tool_warns_at_low_and_critical_levels(self):
+        for used, expected_warning in (
+            (7500, "ADVERTENCIA: credito bajo."),
+            (9000, "ADVERTENCIA: credito critico."),
+        ):
+            with self.subTest(used=used):
+                client = SimpleNamespace(
+                    user=SimpleNamespace(
+                        subscription=SimpleNamespace(
+                            get=lambda: SimpleNamespace(
+                                character_count=used, character_limit=10000
+                            )
+                        )
+                    )
+                )
+                tools.configure_elevenlabs_client(client)
+                result = tools.credit_status_tool({})
+                self.assertTrue(result.startswith(expected_warning))
+                self.assertIn(f"Quedan {10000 - used} de 10000 creditos", result)
+
+    def test_credit_tool_observer_does_not_receive_client_details(self):
+        client = SimpleNamespace(
+            user=SimpleNamespace(
+                subscription=SimpleNamespace(
+                    get=lambda: SimpleNamespace(character_count=100, character_limit=10000)
+                )
+            ),
+            secret="should-never-appear",
+        )
+        events = []
+        tools.configure_elevenlabs_client(client)
+        tools.set_tool_observer(lambda label, state: events.append((label, state)))
+        try:
+            self.assertIn("Quedan 9900 de 10000 creditos", tools.creditStatus({}))
+        finally:
+            tools.set_tool_observer(None)
+        self.assertEqual(
+            events,
+            [("Estado de creditos", "ejecutando"), ("Estado de creditos", "completada")],
+        )
