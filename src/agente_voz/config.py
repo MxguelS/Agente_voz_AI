@@ -40,6 +40,7 @@ class Settings:
     personality: str = DEFAULT_PERSONALITY
     wake_threshold: float = 0.5
     search_max_results: int = 5
+    search_region: str = "es-es"
 
     def problems_for_mode(self, mode: str) -> list[str]:
         """Problemas de configuración para un modo, en lenguaje accionable."""
@@ -136,4 +137,5 @@ def load_settings(
         personality=get("PERSONALITY", DEFAULT_PERSONALITY),
         wake_threshold=_parse_float(environ, "WAKE_THRESHOLD", 0.5),
         search_max_results=_parse_int(environ, "SEARCH_MAX_RESULTS", 5),
+        search_region=get("SEARCH_REGION", "es-es"),
     )

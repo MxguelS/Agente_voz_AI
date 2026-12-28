@@ -58,7 +58,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _registry(settings: Settings):
     return build_registry(
-        settings.output_dir, search_max_results=settings.search_max_results
+        settings.output_dir,
+        search_max_results=settings.search_max_results,
+        search_region=settings.search_region,
     )
 
 

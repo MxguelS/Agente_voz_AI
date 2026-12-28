@@ -270,7 +270,7 @@ class PiperSpeaker:
             else:
                 raise AgenteVozError(
                     f"No encuentro la voz {self.settings.piper_voice}.onnx. "
-                    f"Descárgala con: python -m piper.download_voices "
+                    f"Descárgala con: python -m piper_tts.download_voices "
                     f"{self.settings.piper_voice} y deja el .onnx en esta "
                     "carpeta, o define PIPER_VOICE_PATH en tu .env."
                 )

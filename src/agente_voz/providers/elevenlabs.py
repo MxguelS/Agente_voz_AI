@@ -64,6 +64,13 @@ def run_elevenlabs(
             lambda original, corrected: print(f"Agente: {original} -> {corrected}")
         ),
         "callback_user_transcript": on_user_transcript,
+        "callback_unhandled_client_tool_call": (
+            lambda call: print(
+                "Aviso: el agente pidió una herramienta no registrada: "
+                f"{call.get('tool_name', 'desconocida')}. Revisa la tabla del README."
+            )
+        ),
+        "callback_disconnect": lambda _details: print("Sesión desconectada."),
     }
     if latency:
         callbacks["callback_latency_measurement"] = (

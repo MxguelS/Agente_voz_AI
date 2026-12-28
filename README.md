@@ -43,7 +43,8 @@ pip install -e ".[local,wake]"   # modo local + "Hey Jarvis"
 ```
 
 > **Audio del sistema:** el modo local usa `sounddevice`, que necesita PortAudio.
-> En Linux: `sudo apt install portaudio19-dev`. En macOS: `brew install portaudio`.
+> En Linux: `sudo apt install libportaudio2` (y `portaudio19-dev` si compilas PyAudio).
+> En macOS: `brew install portaudio`.
 > En Windows el paquete ya lo incluye. El modo ElevenLabs usa PyAudio, que en
 > Linux también necesita PortAudio para compilarse.
 > La wake word en Linux va mejor con Python 3.11: openWakeWord depende de
@@ -72,7 +73,7 @@ agente-voz run --mode elevenlabs          # --latency muestra la latencia
 2. Descarga la voz en español de Piper (una sola vez):
 
    ```bash
-   python -m piper.download_voices es_MX-ald-medium
+   python -m piper_tts.download_voices es_MX-ald-medium
    ```
 
    Deja el archivo `es_MX-ald-medium.onnx` en la carpeta del proyecto, o define
@@ -158,4 +159,5 @@ Los tests usan mocks: no necesitan micrófono, ni Ollama, ni ElevenLabs reales.
 El modelo preentrenado de wake word `hey_jarvis` de openWakeWord se descarga en
 el primer uso (no viene en este repo) y tiene licencia Creative Commons **no
 comercial**: es para uso personal. Cada voz de Piper tiene su propia licencia;
-revisa la de la voz que descargues.
+revisa la de la voz que descargues. El motor Piper es GPL-3.0: tenlo en
+cuenta si algún día distribuyes esto como producto cerrado.

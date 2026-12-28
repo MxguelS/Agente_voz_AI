@@ -146,13 +146,13 @@ def safe_output_path(output_dir: Path, filename: str, extension: str) -> Path:
     return path
 
 
-def _search_web(query: str, max_results: int) -> str:
+def _search_web(query: str, max_results: int, region: str = "es-es") -> str:
     try:
         from ddgs import DDGS
     except ImportError:
         raise MissingDependencyError("ddgs") from None
     try:
-        results = DDGS().text(query, max_results=max_results)
+        results = DDGS().text(query, region=region, max_results=max_results)
     except Exception:
         raise ToolError("La búsqueda web no respondió. Inténtalo en un momento.") from None
     if not results:
@@ -192,6 +192,7 @@ def build_registry(
     *,
     search_max_results: int = 5,
     search_fn: Callable[[str, int], str] | None = None,
+    search_region: str = "es-es",
     now_fn: Callable[[], datetime] | None = None,
 ) -> ToolRegistry:
     """Crea el registro con las herramientas de la v1.
@@ -200,7 +201,7 @@ def build_registry(
     deben coincidir con los configurados en el agente de ElevenLabs.
     """
     output_dir = Path(output_dir)
-    search = search_fn or _search_web
+    search = search_fn or (lambda q, n: _search_web(q, n, search_region))
     now = now_fn or datetime.now
     registry = ToolRegistry()
 

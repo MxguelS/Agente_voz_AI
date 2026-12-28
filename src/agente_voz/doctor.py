@@ -76,7 +76,7 @@ def _piper_voice_check(settings: Settings) -> Check:
     return Check(
         "Voz de Piper", False,
         f"falta {settings.piper_voice}.onnx; descárgala con: "
-        f"python -m piper.download_voices {settings.piper_voice} "
+        f"python -m piper_tts.download_voices {settings.piper_voice} "
         "(o define PIPER_VOICE_PATH en tu .env)",
     )
 
