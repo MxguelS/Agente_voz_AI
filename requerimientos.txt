@@ -1,7 +1,0 @@
-elevenlabs
-pyaudio
-openAI
-dotenv
-pillow
-langchain_community
-
