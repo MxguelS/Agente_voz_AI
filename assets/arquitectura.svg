@@ -1,173 +1,127 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" role="img" aria-labelledby="titulo descripcion">
-  <title id="titulo">Arquitectura de Agente_voz_AI, v1 Jarvis</title>
-  <desc id="descripcion">Flujo de izquierda a derecha: el micrófono, activado por tecla o por la frase opcional Hey Jarvis, llega al núcleo agente-voz, que registra herramientas con permisos y alterna entre dos rutas. Arriba, ElevenLabs Agents en la nube. Abajo, modo local cien por cien offline con faster-whisper, Ollama qwen3:4b y Piper. Ambas rutas comparten las herramientas y la salida por altavoz con transcripción en Markdown.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1420 880" width="1420" height="880" role="img" aria-labelledby="t d">
+<title id="t">Arquitectura de Agente_voz_AI, v1 Jarvis</title>
+<desc id="d">Diagrama neobrutalista: micrófono activado por tecla o Hey Jarvis, núcleo agente-voz, dos rutas ElevenLabs en la nube o local con faster-whisper, Ollama qwen3:4b y Piper, herramientas compartidas con permisos y salida por altavoz con transcripción Markdown.</desc>
+<defs>
+<pattern id="dots" width="34" height="34" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="3" fill="#000" opacity="0.14"/></pattern>
+<marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#000"/></marker>
+<style>
+.f{font-family:Inter,Arial,Helvetica,sans-serif}
+.black{font-family:"Archivo Black","Arial Black",Arial,sans-serif;font-weight:900}
+.card{stroke:#000;stroke-width:4}
+.shadow{fill:#000}
+.tag{font-size:15px;font-weight:900;letter-spacing:2px}
+.h{font-size:30px;font-weight:900}
+.h2{font-size:25px;font-weight:900}
+.body{font-size:19px;font-weight:700}
+.small{font-size:16px;font-weight:700}
+.mono{font-family:"JetBrains Mono",Consolas,monospace;font-weight:800}
+.line{fill:none;stroke:#000;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.icon{fill:none;stroke:#000;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</defs>
+<rect width="1420" height="880" fill="#FFF3D6"/>
+<rect width="1420" height="880" fill="url(#dots)"/>
+<g class="f">
+<!-- header -->
+<g transform="rotate(-1.2 330 78)">
+<rect x="58" y="42" width="560" height="78" rx="12" class="shadow"/>
+<rect x="48" y="32" width="560" height="78" rx="12" fill="#FFD02F" class="card"/>
+<text x="76" y="86" class="black" font-size="43">AGENTE_VOZ_AI</text>
+</g>
+<rect x="1092" y="42" width="278" height="58" rx="29" class="shadow"/>
+<rect x="1084" y="34" width="278" height="58" rx="29" fill="#fff" class="card"/>
+<circle cx="1120" cy="63" r="9" fill="#FF4D4D" stroke="#000" stroke-width="3"/>
+<text x="1142" y="72" class="body">NUBE O 100% LOCAL</text>
+<text x="52" y="150" class="body">Mismas herramientas. Tú eliges dónde vive el cerebro.</text>
 
-  <defs>
-    <pattern id="puntos" width="28" height="28" patternUnits="userSpaceOnUse">
-      <circle cx="1.5" cy="1.5" r="1.5" fill="#17171a"/>
-    </pattern>
-    <marker id="flecha" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0 0 L10 5 L0 10 z" fill="#71717a"/>
-    </marker>
-    <style>
-      .fuente { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-      .tarjeta { fill: #101012; stroke: #27272a; stroke-width: 1; }
-      .subtarjeta { fill: #09090b; stroke: #27272a; stroke-width: 1; }
-      .titulo { fill: #fafafa; font-size: 24px; font-weight: 700; }
-      .subtitulo { fill: #a1a1aa; font-size: 13.5px; }
-      .etiqueta { fill: #8b8b93; font-size: 11px; font-weight: 600; letter-spacing: 2.2px; }
-      .nombre { fill: #fafafa; font-size: 19px; font-weight: 650; }
-      .nombre-sm { fill: #fafafa; font-size: 17px; font-weight: 650; }
-      .texto { fill: #d4d4d8; font-size: 13.5px; }
-      .texto-sm { fill: #d4d4d8; font-size: 12.5px; }
-      .tenue { fill: #a1a1aa; font-size: 12.5px; }
-      .tenue-sm { fill: #8b8b93; font-size: 11px; }
-      .mini { fill: #fafafa; font-size: 12.5px; font-weight: 600; }
-      .mini-etiqueta { fill: #8b8b93; font-size: 10px; font-weight: 600; letter-spacing: 1.6px; }
-      .conector { fill: none; stroke: #52525b; stroke-width: 1.6; }
-      .icono { fill: none; stroke: #d4d4d8; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-    </style>
-  </defs>
+<!-- connectors -->
+<path class="line" d="M272 430 H322" marker-end="url(#arr)"/>
+<path class="line" d="M586 430 H616 V255 H640" marker-end="url(#arr)"/>
+<path class="line" d="M616 430 V515 H640" marker-end="url(#arr)"/>
+<circle cx="616" cy="430" r="8" fill="#FFD02F" stroke="#000" stroke-width="4"/>
+<path class="line" d="M994 255 H1024 V300 H1050" marker-end="url(#arr)"/>
+<path class="line" d="M994 515 H1024 V575 H1050" marker-end="url(#arr)"/>
 
-  <!-- Fondo -->
-  <rect x="0" y="0" width="1200" height="520" fill="#09090b"/>
-  <rect x="0" y="0" width="1200" height="520" fill="url(#puntos)"/>
+<!-- mic -->
+<rect x="58" y="330" width="214" height="230" rx="16" class="shadow"/>
+<rect x="48" y="320" width="214" height="230" rx="16" fill="#7FDBFF" class="card"/>
+<g class="icon"><rect x="140" y="348" width="30" height="58" rx="15" fill="#fff"/><path d="M122 392 a33 33 0 0 0 66 0"/><path d="M155 425 V445 M132 445 H178"/></g>
+<text x="155" y="488" text-anchor="middle" class="h2">MICRÓFONO</text>
+<text x="155" y="518" text-anchor="middle" class="small">Tecla para hablar</text>
+<text x="155" y="542" text-anchor="middle" class="small">o «Hey Jarvis»</text>
 
-  <!-- Cabecera -->
-  <g class="fuente">
-    <rect x="40" y="34" width="38" height="38" rx="10" class="tarjeta"/>
-    <g stroke="#ef4444" stroke-width="3" stroke-linecap="round">
-      <line x1="50" y1="48" x2="50" y2="58"/>
-      <line x1="59" y1="43" x2="59" y2="63"/>
-      <line x1="68" y1="48" x2="68" y2="58"/>
-    </g>
-    <text x="94" y="54" class="titulo">Agente_voz_AI</text>
-    <text x="94" y="74" class="subtitulo">Arquitectura v1 «Jarvis» · nube o 100% local, con las mismas herramientas</text>
+<!-- core -->
+<rect x="342" y="310" width="244" height="270" rx="16" class="shadow"/>
+<rect x="332" y="300" width="244" height="270" rx="16" fill="#FFD02F" class="card"/>
+<circle cx="454" cy="368" r="34" fill="#fff" class="card"/>
+<g class="icon"><path d="M454 322 V338 M454 398 V414 M408 368 H424 M484 368 H500"/></g>
+<circle cx="454" cy="368" r="10" fill="#FF4D4D" stroke="#000" stroke-width="3"/>
+<text x="454" y="452" text-anchor="middle" class="h2">NÚCLEO</text>
+<text x="454" y="480" text-anchor="middle" class="mono" font-size="19">agente-voz</text>
+<path d="M362 500 H546" stroke="#000" stroke-width="4"/>
+<text x="454" y="530" text-anchor="middle" class="small">Herramientas + permisos</text>
+<text x="454" y="554" text-anchor="middle" class="small">Alterna nube / local</text>
 
-    <rect x="1012" y="38" width="148" height="30" rx="15" class="tarjeta"/>
-    <circle cx="1034" cy="53" r="4" fill="#ef4444"/>
-    <text x="1047" y="58" class="texto-sm">nube o local</text>
-  </g>
+<!-- cloud -->
+<rect x="660" y="180" width="334" height="170" rx="16" class="shadow"/>
+<rect x="650" y="170" width="334" height="170" rx="16" fill="#FF90E8" class="card"/>
+<rect x="676" y="192" width="132" height="34" rx="8" fill="#000"/>
+<text x="742" y="216" text-anchor="middle" fill="#fff" class="tag">MODO NUBE</text>
+<text x="676" y="266" class="h">ElevenLabs Agents</text>
+<text x="676" y="296" class="body">Conversación gestionada</text>
+<rect x="676" y="308" width="170" height="0" fill="none"/>
+<text x="676" y="324" class="mono" font-size="16">STT · LLM · TTS</text>
 
-  <!-- Conectores (debajo de las tarjetas) -->
-  <g>
-    <!-- Micrófono → Núcleo -->
-    <path class="conector" d="M190 282 H226" marker-end="url(#flecha)"/>
-    <!-- Núcleo → dos rutas -->
-    <path class="conector" d="M420 282 H440"/>
-    <path class="conector" d="M440 172 V352"/>
-    <path class="conector" d="M440 172 H456" marker-end="url(#flecha)"/>
-    <path class="conector" d="M440 352 H456" marker-end="url(#flecha)"/>
-    <circle cx="440" cy="282" r="3.5" fill="#71717a"/>
-    <!-- Dos rutas → herramientas y salida -->
-    <path class="conector" d="M760 172 H782"/>
-    <path class="conector" d="M760 352 H782"/>
-    <path class="conector" d="M782 172 V392"/>
-    <path class="conector" d="M782 210 H796" marker-end="url(#flecha)"/>
-    <path class="conector" d="M782 392 H796" marker-end="url(#flecha)"/>
-    <circle cx="782" cy="172" r="3.5" fill="#71717a"/>
-    <circle cx="782" cy="210" r="3.5" fill="#71717a"/>
-    <circle cx="782" cy="352" r="3.5" fill="#71717a"/>
-  </g>
+<!-- local -->
+<rect x="660" y="400" width="334" height="260" rx="16" class="shadow"/>
+<rect x="650" y="390" width="334" height="260" rx="16" fill="#A7F3A0" class="card"/>
+<rect x="676" y="412" width="140" height="34" rx="8" fill="#000"/>
+<text x="746" y="436" text-anchor="middle" fill="#fff" class="tag">MODO LOCAL</text>
+<g transform="rotate(2 900 428)"><rect x="838" y="410" width="128" height="36" rx="18" fill="#FF4D4D" class="card"/><text x="902" y="435" text-anchor="middle" fill="#fff" class="small">100% OFFLINE</text></g>
+<text x="676" y="482" class="h2">Sin salir de tu equipo</text>
+<g>
+<rect x="676" y="506" width="88" height="92" rx="12" fill="#fff" class="card"/>
+<text x="720" y="534" text-anchor="middle" class="tag">STT</text>
+<text x="720" y="564" text-anchor="middle" class="small">faster-</text>
+<text x="720" y="586" text-anchor="middle" class="small">whisper</text>
+<path class="line" d="M768 552 H788" marker-end="url(#arr)"/>
+<rect x="794" y="506" width="88" height="92" rx="12" fill="#FFD02F" class="card"/>
+<text x="838" y="534" text-anchor="middle" class="tag">LLM</text>
+<text x="838" y="564" text-anchor="middle" class="small">Ollama</text>
+<text x="838" y="586" text-anchor="middle" class="mono" font-size="14">qwen3:4b</text>
+<path class="line" d="M886 552 H906" marker-end="url(#arr)"/>
+<rect x="912" y="506" width="56" height="92" rx="12" fill="#7FDBFF" class="card"/>
+<text x="940" y="534" text-anchor="middle" class="tag">TTS</text>
+<text x="940" y="570" text-anchor="middle" class="small">Piper</text>
+</g>
+<text x="676" y="634" class="small">Audio y datos quedan en tu PC</text>
 
-  <g class="fuente">
-    <!-- Micrófono -->
-    <rect x="40" y="207" width="150" height="150" rx="16" class="tarjeta"/>
-    <g class="icono">
-      <rect x="106" y="228" width="18" height="34" rx="9"/>
-      <path d="M97 250 a18 18 0 0 0 36 0"/>
-      <line x1="115" y1="268" x2="115" y2="278"/>
-      <line x1="104" y1="278" x2="126" y2="278"/>
-    </g>
-    <text x="115" y="306" text-anchor="middle" class="nombre-sm">Micrófono</text>
-    <text x="115" y="328" text-anchor="middle" class="texto-sm">Tecla de activación</text>
-    <text x="115" y="347" text-anchor="middle" class="tenue">o «Hey Jarvis» opcional</text>
+<!-- tools -->
+<rect x="1070" y="180" width="302" height="330" rx="16" class="shadow"/>
+<rect x="1060" y="170" width="302" height="330" rx="16" fill="#fff" class="card"/>
+<rect x="1086" y="192" width="158" height="34" rx="8" fill="#7FDBFF" class="card"/>
+<text x="1165" y="216" text-anchor="middle" class="tag">COMPARTIDAS</text>
+<text x="1086" y="266" class="h">Herramientas</text>
+<g class="body">
+<rect x="1086" y="288" width="250" height="38" rx="9" fill="#FFF3D6" class="card"/><text x="1102" y="314">🔎  Búsqueda web*</text>
+<rect x="1086" y="338" width="250" height="38" rx="9" fill="#FFD02F" class="card"/><text x="1102" y="364">✎  Notas</text>
+<rect x="1086" y="388" width="250" height="38" rx="9" fill="#FF90E8" class="card"/><text x="1102" y="414">◷  Fecha y hora</text>
+<rect x="1086" y="438" width="250" height="38" rx="9" fill="#A7F3A0" class="card"/><text x="1102" y="464">▦  Estado del sistema</text>
+</g>
+<text x="1086" y="496" class="small">Archivos solo en</text>
+<text x="1272" y="496" class="mono" font-size="17">output/</text>
 
-    <!-- Núcleo -->
-    <rect x="230" y="192" width="190" height="180" rx="16" class="tarjeta"/>
-    <g class="icono">
-      <circle cx="325" cy="232" r="17"/>
-      <line x1="325" y1="207" x2="325" y2="215"/>
-      <line x1="325" y1="249" x2="325" y2="257"/>
-      <line x1="300" y1="232" x2="308" y2="232"/>
-      <line x1="342" y1="232" x2="350" y2="232"/>
-    </g>
-    <circle cx="325" cy="232" r="4.5" fill="#ef4444"/>
-    <text x="325" y="286" text-anchor="middle" class="nombre">Núcleo agente-voz</text>
-    <line x1="254" y1="300" x2="396" y2="300" stroke="#27272a"/>
-    <text x="325" y="322" text-anchor="middle" class="texto">Registro de herramientas</text>
-    <text x="325" y="342" text-anchor="middle" class="tenue">con permisos por herramienta</text>
-    <text x="325" y="362" text-anchor="middle" class="tenue">alterna nube / local</text>
+<!-- output -->
+<rect x="1070" y="550" width="302" height="140" rx="16" class="shadow"/>
+<rect x="1060" y="540" width="302" height="140" rx="16" fill="#FFB35C" class="card"/>
+<circle cx="1118" cy="610" r="34" fill="#fff" class="card"/>
+<g class="icon"><path d="M1102 600 h10 l16 -13 v46 l-16 -13 h-10 z" fill="#FFD02F"/><path d="M1138 596 a18 18 0 0 1 0 28"/></g>
+<text x="1168" y="600" class="h2">SALIDA</text>
+<text x="1168" y="630" class="small">Altavoz + transcripción</text>
+<text x="1168" y="654" class="small">en Markdown</text>
 
-    <!-- Ruta nube -->
-    <rect x="460" y="110" width="300" height="124" rx="16" class="tarjeta"/>
-    <text x="486" y="140" class="etiqueta">MODO NUBE</text>
-    <text x="486" y="170" class="nombre">ElevenLabs Agents</text>
-    <text x="486" y="193" class="texto">Conversación gestionada en la nube</text>
-    <rect x="486" y="204" width="118" height="22" rx="11" class="subtarjeta"/>
-    <text x="545" y="219" text-anchor="middle" class="tenue-sm">STT · LLM · TTS</text>
-
-    <!-- Ruta local -->
-    <rect x="460" y="262" width="300" height="180" rx="16" class="tarjeta"/>
-    <text x="486" y="292" class="etiqueta">MODO LOCAL</text>
-    <rect x="630" y="272" width="104" height="24" rx="12" fill="none" stroke="#ef4444" stroke-width="1"/>
-    <circle cx="646" cy="288" r="3.5" fill="#ef4444"/>
-    <text x="656" y="293" class="texto-sm">100% offline</text>
-    <text x="486" y="322" class="nombre-sm">Sin salir de tu equipo</text>
-
-    <!-- Pipeline local -->
-    <g>
-      <rect x="480" y="336" width="74" height="62" rx="10" class="subtarjeta"/>
-      <text x="517" y="354" text-anchor="middle" class="mini-etiqueta">STT</text>
-      <text x="517" y="373" text-anchor="middle" class="mini">faster-</text>
-      <text x="517" y="389" text-anchor="middle" class="mini">whisper</text>
-
-      <path class="conector" d="M556 367 H570" marker-end="url(#flecha)"/>
-
-      <rect x="574" y="336" width="74" height="62" rx="10" class="subtarjeta"/>
-      <text x="611" y="354" text-anchor="middle" class="mini-etiqueta">LLM</text>
-      <text x="611" y="373" text-anchor="middle" class="mini">Ollama</text>
-      <text x="611" y="389" text-anchor="middle" class="mini">qwen3:4b</text>
-
-      <path class="conector" d="M650 367 H664" marker-end="url(#flecha)"/>
-
-      <rect x="668" y="336" width="74" height="62" rx="10" class="subtarjeta"/>
-      <text x="705" y="354" text-anchor="middle" class="mini-etiqueta">TTS</text>
-      <text x="705" y="373" text-anchor="middle" class="mini">Piper</text>
-      <text x="705" y="389" text-anchor="middle" class="tenue-sm">voz local</text>
-    </g>
-    <text x="486" y="424" class="tenue">Audio y datos quedan en el equipo</text>
-
-    <!-- Herramientas compartidas -->
-    <rect x="800" y="110" width="360" height="200" rx="16" class="tarjeta"/>
-    <text x="826" y="140" class="etiqueta">COMPARTIDAS</text>
-    <text x="826" y="169" class="nombre">Herramientas</text>
-    <rect x="1018" y="146" width="116" height="24" rx="12" class="subtarjeta"/>
-    <text x="1076" y="162" text-anchor="middle" class="tenue-sm">con permisos</text>
-    <g class="texto">
-      <circle cx="832" cy="189" r="3" fill="#71717a"/>
-      <text x="848" y="194">Búsqueda web <tspan class="tenue">(opcional)</tspan></text>
-      <circle cx="832" cy="215" r="3" fill="#71717a"/>
-      <text x="848" y="220">Notas</text>
-      <circle cx="832" cy="241" r="3" fill="#71717a"/>
-      <text x="848" y="246">Fecha y hora</text>
-      <circle cx="832" cy="267" r="3" fill="#71717a"/>
-      <text x="848" y="272">Estado del sistema</text>
-      <circle cx="832" cy="293" r="3" fill="#71717a"/>
-      <text x="848" y="298">Archivos en <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">output/</tspan></text>
-    </g>
-
-    <!-- Salida -->
-    <rect x="800" y="340" width="360" height="104" rx="16" class="tarjeta"/>
-    <circle cx="848" cy="392" r="25" class="subtarjeta"/>
-    <g class="icono">
-      <path d="M838 386 h6 l10 -8 v28 l-10 -8 h-6 z"/>
-      <path d="M859 385 a10 10 0 0 1 0 14"/>
-    </g>
-    <text x="890" y="388" class="nombre">Salida</text>
-    <text x="890" y="412" class="texto">Altavoz + transcripción en Markdown</text>
-  </g>
-
-  <!-- Pie -->
-  <text x="40" y="484" class="fuente tenue">El núcleo elige la ruta; herramientas y salida se comparten entre el modo nube y el modo local.</text>
+<text x="52" y="742" class="body">* En modo local, la búsqueda web solo se activa con</text>
+<text x="566" y="742" class="mono" font-size="19">--allow-web</text>
+<g transform="rotate(-1 760 810)"><rect x="420" y="776" width="680" height="56" rx="12" fill="#000"/><text x="760" y="813" text-anchor="middle" fill="#FFD02F" class="black" font-size="23">EL NÚCLEO ELIGE LA RUTA. LAS MANOS SON LAS MISMAS.</text></g>
+</g>
 </svg>

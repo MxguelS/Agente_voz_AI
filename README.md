@@ -13,14 +13,14 @@ Se activa con tecla (Enter) o, si quieres, diciendo **"Hey Jarvis"** con [openWa
 
 | Capa | Tecnología |
 | --- | --- |
-| Núcleo | ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white) |
-| Nube | ![ElevenLabs](https://img.shields.io/badge/ElevenLabs-Agents-000000?logo=elevenlabs&logoColor=white) |
-| Oídos locales | ![Whisper](https://img.shields.io/badge/faster--whisper-small%20int8-412991?logo=openai&logoColor=white) |
-| Cerebro local | ![Ollama](https://img.shields.io/badge/Ollama-qwen3%3A4b-000000?logo=ollama&logoColor=white) |
-| Voz local | ![Piper](https://img.shields.io/badge/Piper-es__MX--ald-2E7D32) |
-| Wake word | ![openWakeWord](https://img.shields.io/badge/openWakeWord-Hey%20Jarvis-FF6F00) |
-| Búsqueda | ![DuckDuckGo](https://img.shields.io/badge/DuckDuckGo-ddgs-DE5833?logo=duckduckgo&logoColor=white) |
-| Calidad | ![pytest](https://img.shields.io/badge/pytest-tests-0A9EDC?logo=pytest&logoColor=white) ![Ruff](https://img.shields.io/badge/Ruff-lint-D7FF64?logo=ruff&logoColor=black) |
+| Núcleo | ![Python](https://img.shields.io/badge/Python-3.11+-FFD02F?logo=python&logoColor=black&style=flat-square) |
+| Nube | ![ElevenLabs](https://img.shields.io/badge/ElevenLabs-Agents-FF90E8?logo=elevenlabs&logoColor=black&style=flat-square) |
+| Oídos locales | ![Whisper](https://img.shields.io/badge/faster--whisper-small%20int8-7FDBFF?logo=openai&logoColor=black&style=flat-square) |
+| Cerebro local | ![Ollama](https://img.shields.io/badge/Ollama-qwen3%3A4b-A7F3A0?logo=ollama&logoColor=black&style=flat-square) |
+| Voz local | ![Piper](https://img.shields.io/badge/Piper-es__MX--ald-FFB35C?style=flat-square) |
+| Wake word | ![openWakeWord](https://img.shields.io/badge/openWakeWord-Hey%20Jarvis-FF4D4D?style=flat-square) |
+| Búsqueda | ![DuckDuckGo](https://img.shields.io/badge/DuckDuckGo-ddgs-FFF3D6?logo=duckduckgo&logoColor=black&style=flat-square) |
+| Calidad | ![pytest](https://img.shields.io/badge/pytest-tests-7FDBFF?logo=pytest&logoColor=black&style=flat-square) ![Ruff](https://img.shields.io/badge/Ruff-lint-FFD02F?logo=ruff&logoColor=black&style=flat-square) |
 
 ## Instalación
 
